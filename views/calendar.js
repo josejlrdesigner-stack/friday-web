@@ -279,8 +279,14 @@
   let anchor = null;   // Agenda: first day shown; null = today
   let span = 30;
   let cursor = null;   // Day / Week: the day shown (Week: a day inside the range); null = today
-  const VIEWS = [["agenda", "Agenda"], ["day", "Day"], ["week", "Week"]];
-  let calView = (() => { try { const v = localStorage.getItem("friday.calView"); return VIEWS.some(([k]) => k === v) ? v : "agenda"; } catch { return "agenda"; } })();
+  const VIEWS = [["month", "Month"], ["day", "Day"], ["week", "Week"], ["agenda", "Agenda"]];
+  // Month (2026-12-05, the app's CalendarMonth) is the first view: shown once on every browser, then his choice is kept
+  let calView = (() => {
+    try {
+      if (!localStorage.getItem("friday.calMonthIntroduced")) { localStorage.setItem("friday.calMonthIntroduced", "1"); localStorage.setItem("friday.calView", "month"); }
+      const v = localStorage.getItem("friday.calView"); return VIEWS.some(([k]) => k === v) ? v : "month";
+    } catch { return "month"; }
+  })();
   const setView = (v) => { calView = v; try { localStorage.setItem("friday.calView", v); } catch {} };
   const wideWeek = () => matchMedia("(min-width: 900px)").matches;   // 7 days on the sidebar layout, 3 below
   const hourPx = () => (matchMedia("(max-width: 639px)").matches ? 56 : 64);
@@ -399,9 +405,47 @@
     </section>`, title: rangeTitle(start, n), start, n };
   }
 
+  // ---- Month (CalendarMonth in CalendarMonthViews.swift): the month on a card, the chosen day's card beside or under it.
+  // Only the LAYOUT came from What Do You Want?; every part is Friday's own (card, 12-radius day, today in the blue circle
+  // the Week header uses, dots in each event's own calendar colour, the Agenda's day card).
+  const monthOf = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
+  const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
+  const monthTitle = (d) => d.toLocaleDateString([], { month: "long", year: "numeric" });
+  function monthGrid(now) {
+    const sel = D.start(cursor || now), first = monthOf(sel);
+    const lead = first.getDay();   // the app follows the phone's first weekday; the web shows Sunday first, as the app does in the US
+    const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const all = F.events();
+    const wd = ["S", "M", "T", "W", "T", "F", "S"].map((x) => `<span class="mg-wd" aria-hidden="true">${x}</span>`).join("");
+    let cells = "";
+    for (let i = 0; i < lead; i++) cells += '<span class="mg-pad" aria-hidden="true"></span>';
+    for (let n = 1; n <= count; n++) {
+      const d = new Date(first.getFullYear(), first.getMonth(), n);
+      const evs = eventsOn(d, all), today = D.same(d, now), picked = D.same(d, sel);
+      const dots = evs.slice(0, 3).map((e) => `<i style="background:${esc(evColor(e))}"></i>`).join("");
+      const spoken = (today ? "Today, " : "") + d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }) + ", " + (evs.length ? (evs.length === 1 ? "1 event" : `${evs.length} events`) : "free");
+      cells += `<button type="button" class="mg-day ${today ? "today" : ""} ${picked ? "sel" : ""}" data-act="cal-selday" data-day="${D.key(d)}" aria-pressed="${picked}" aria-label="${esc(spoken)}">
+        <span class="mg-n">${n}</span><span class="mg-dots">${dots}</span></button>`;
+    }
+    for (let i = (lead + count) % 7; i && i < 7; i++) cells += '<span class="mg-pad" aria-hidden="true"></span>';
+    const weeks = Math.ceil((lead + count) / 7);
+    return `<div class="calmonth" style="--weeks:${weeks}">
+      <section class="card mg" role="group" aria-label="${esc(monthTitle(first))}">${wd}${cells}</section>
+      ${dayBlock(sel, eventsOn(sel, all), now, D.same(sel, now))}
+    </div>`;
+  }
+
   function toolbar(now, title) {
     // a phone-width window has room for 3 days side by side, so that view says "3 Days" there, not "Week"
     const seg = ui.seg("cal-view", VIEWS.map(([k, l]) => [k, k === "week" && !wideWeek() ? "3 Days" : l]), calView).replace('class="seg"', 'class="seg fit calseg" aria-label="Calendar view"');
+    if (calView === "month") {
+      const sel = D.start(cursor || now);
+      return `<div class="caltool">${seg}
+      <div class="stepper-d">${ui.btn({ icon: "chevron.left", kind: "icon", cls: "small filled", act: "cal-step", data: { dir: -1 }, aria: "Previous month" })}
+        <span class="sd-t t15 w6 ink">${esc(monthTitle(sel))}</span>
+        ${ui.btn({ icon: "chevron.right", kind: "icon", cls: "small filled", act: "cal-step", data: { dir: 1 }, aria: "Next month" })}</div>
+      ${ui.btn({ label: "Today", kind: "small", act: "cal-today", disabled: !cursor || D.same(cursor, now) })}</div>`;
+    }
     if (calView === "agenda") {
       return `<div class="caltool">${seg}
         <div class="actbar caltool-r">${ui.btn({ label: "Earlier", icon: "chevron.up", kind: "small", act: "cal-earlier" })}${ui.btn({ label: "Go to date", icon: "calendar", kind: "small", act: "cal-goto" })}${anchor ? ui.btn({ label: "Today", kind: "small", act: "cal-today" }) : ""}</div></div>`;
@@ -431,6 +475,10 @@
           <div class="v cgap">${toolbar(now)}<div class="caldays">${days}</div>
           ${ui.actbar([ui.btn({ label: "Show 30 more days", icon: "chevron.down", act: "cal-more" })])}</div>`;
       }
+      if (calView === "month") {
+        const eyebrow = ui.label2(monthTitle(D.start(cursor || now)));
+        return `<div class="phc">${ui.header({ eyebrow, title: "Calendar", actions, tools })}</div>${banners}<div class="v cgap">${toolbar(now)}${monthGrid(now)}</div>`;
+      }
       const g = timeGrid(now);
       const eyebrow = ui.label2(g.start.toLocaleDateString([], { month: "long", year: "numeric" }));
       return `<div class="phc">${ui.header({ eyebrow, title: "Calendar", actions, tools })}</div>${banners}<div class="v cgap">${toolbar(now, g.title)}${g.html}</div>`;
@@ -458,7 +506,15 @@
   });
 
   F.on("cal-view", (el) => { setView(el.dataset.value); tg.key = ""; F.render(); });
+  /** Month ‹ ›: lands on today when today is in that month, else on the 1st (as the app does). */
+  function stepMonth(dir) {
+    const now = new Date(), m = addMonths(D.start(cursor || now), dir);
+    cursor = (m.getFullYear() === now.getFullYear() && m.getMonth() === now.getMonth()) ? null : m;
+    F.render();
+  }
+  F.on("cal-selday", (el) => { cursor = D.parse(el.dataset.day); if (D.same(cursor, new Date())) cursor = null; F.render(); });
   F.on("cal-step", (el) => {
+    if (calView === "month") return stepMonth(+el.dataset.dir);
     const dir = +el.dataset.dir, now = new Date(), { n } = gridRange(now);
     cursor = D.add(D.start(cursor || now), dir * n);
     if (D.same(cursor, now)) cursor = null;
@@ -479,6 +535,7 @@
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     if (document.querySelector("dialog[open]") || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
+    if (calView === "month") return stepMonth(e.key === "ArrowLeft" ? -1 : 1);
     const { n } = gridRange(new Date());
     cursor = D.add(D.start(cursor || new Date()), (e.key === "ArrowLeft" ? -1 : 1) * n);
     if (D.same(cursor, new Date())) cursor = null;

@@ -128,3 +128,23 @@
 
 /* Header: on phones the Calendars + Event buttons sit beside the title as 44 px icons (style.css .phc) */
 .ph-tools .calfilter .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------- Month (CalendarMonth): the month on a card + the chosen day's card ---------- */
+/* stacked on narrow / upright screens; side by side when wide, or sideways (phone or Duo turned) */
+.calmonth { display: grid; gap: var(--card-gap); grid-template-columns: minmax(0, 1fr); align-items: start; --cell: 48px; }
+@media (min-width: 760px), (orientation: landscape) and (min-width: 600px) {
+  .calmonth { grid-template-columns: minmax(0, 1fr) 320px; --cell: clamp(48px, calc((100dvh - 330px) / var(--weeks, 5) - 4px), 88px); }
+}
+@media (min-width: 1200px) { .calmonth { grid-template-columns: minmax(0, 1fr) 400px; } }
+.mg { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 12px; }
+.mg-wd { display: grid; place-items: center; min-height: 24px; font-size: 11px; font-weight: 700; letter-spacing: 1.2px; color: var(--muted); }
+.mg-day { appearance: none; border: 0; background: none; font: inherit; cursor: pointer; min-width: 0; min-height: var(--cell);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: var(--r-control); color: var(--ink); }
+.mg-day:hover { background: var(--soft); }
+.mg-n { min-width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.mg-dots { display: flex; gap: 3px; height: 6px; }
+.mg-dots i { width: 6px; height: 6px; border-radius: 50%; }
+.mg-day.sel { background: #DCF1FF; box-shadow: inset 0 0 0 2px #0063FF; }
+.mg-day.sel .mg-n { font-weight: 700; color: #0055C4; }
+.mg-day.today .mg-n { background: var(--action); color: #fff; font-weight: 700; }
+.mg-day:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
