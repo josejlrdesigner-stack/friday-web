@@ -262,7 +262,8 @@
     if (m.delegate) out.push(ui.tag(`D · ${m.delegate}`));
     const cp = checklistProgress(t); if (cp) out.push(ui.tag(`☑ ${cp[0]}/${cp[1]}`));
     if (t.repeats) out.push(ui.tag("Repeats"));
-    if (t.due && !t.done && D.daysBetween(t.due, day) > 0) out.push(ui.tag(`→ from ${wdAbbr(t.due)}`, m.letter === "A" ? "danger" : ""));
+    const late = D.daysLate(t, day);
+    if (late > 0) out.push(ui.tag(`${late} day${late === 1 ? "" : "s"} late`, m.letter === "A" ? "danger" : ""));
     return out.length ? `<div class="flow g4">${out.join("")}</div>` : "";
   }
   const statusWord = (t) => (t.done ? "Completed" : t.fc?.inProgress ? "In progress" : t.fc?.delegate ? "Delegated" : "Open");
@@ -731,7 +732,7 @@
     s.onPrimary = async () => {
       const rest = tasks.filter((t) => !handled[t.id]);
       s.close();
-      if (F.prefs().closeOutForwardRest !== "0" && rest.length) await F.cmd("forward_todos", { ids: rest.map((t) => t.id), due: D.key(nextDay) });
+      if (F.prefs().closeOutForwardRest !== "0" && rest.length) await F.cmd("forward_todos", { ids: rest.map((t) => t.id), due: D.key(nextDay), missed: true, closing: D.key(day) });
       await save((p) => {
         const k = D.key(day), x = normDay(p.days[k]);
         if (rest.length) x.record.push({ id: F.uuid(), time: D.toRef(new Date()), text: `→ ${rest.length} open task${rest.length === 1 ? "" : "s"} forwarded` });

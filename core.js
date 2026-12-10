@@ -40,6 +40,14 @@ const F = (() => {
     wd: (d) => d.toLocaleDateString([], { weekday: "long" }),
     wdShort: (d) => d.toLocaleDateString([], { weekday: "short" }),
     daysBetween: (a, b) => Math.round((D.start(b) - D.start(a)) / 86400000),
+    // days late on `day` (default today), counted from the day it was FIRST due: a missed task the app moved on keeps
+    // its count (fc.lateSince, "2026-12-06"), same as the phone (Jose 12-09)
+    daysLate: (t, day = new Date()) => {
+      if (!t.due || t.done || t.completed) return 0;
+      let from = t.due;
+      const k = t.fc?.lateSince; if (k) { const [y, m, d] = k.split("-").map(Number); const f = new Date(y, m - 1, d); if (D.start(f) < D.start(from)) from = f; }
+      return Math.max(0, D.daysBetween(from, day));
+    },
     ago(d) {
       const m = Math.round((Date.now() - d.getTime()) / 60000);
       if (m < 1) return "just now"; if (m < 60) return `${m} min ago`;
@@ -190,7 +198,7 @@ const F = (() => {
     const s = snap(); if (!s) return [];
     const q = queue();
     const byId = new Map();
-    const conv = (t, done) => ({ ...t, due: D.fromEpoch(t.due), done, fc: { letter: t.letter || null, number: t.number ?? null, quadrant: t.quadrant ?? null, role: t.role || null, bigRock: !!t.bigRock, inProgress: !!t.inProgress, delegate: t.delegate || null, goal: t.goal || null } });
+    const conv = (t, done) => ({ ...t, due: D.fromEpoch(t.due), done, fc: { letter: t.letter || null, number: t.number ?? null, quadrant: t.quadrant ?? null, role: t.role || null, bigRock: !!t.bigRock, inProgress: !!t.inProgress, delegate: t.delegate || null, goal: t.goal || null, lateSince: t.lateSince || null } });
     for (const t of s.todos || []) byId.set(t.id, conv(t, false));
     for (const t of s.done || []) byId.set(t.id, conv(t, true));
     for (const c of q) {

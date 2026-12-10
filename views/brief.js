@@ -360,8 +360,9 @@
   const plainNotes = (n) => String(n || "").replace(/⟦FC[\s\S]*?⟧/g, "").split("\n").filter((l) => !l.startsWith("☐ ") && !l.startsWith("☑ ")).join("\n").trim();
   function dueTag(t, showDay) {
     if (!t.due) return "";
-    const diff = D.daysBetween(new Date(), t.due);
-    if (diff < 0) { const a = t.fc?.letter === "A"; return ui.tag(diff === -1 ? "Yesterday" : `${-diff}d late`, a ? "danger" : "ink"); }
+    const late = D.daysLate(t);
+    const diff = late > 0 ? -late : D.daysBetween(new Date(), t.due);
+    if (diff < 0) { const a = t.fc?.letter === "A"; return ui.tag(diff === -1 && !t.fc?.lateSince ? "Yesterday" : `${-diff}d late`, a ? "danger" : "ink"); }
     if (!showDay) return t.dueHasTime ? ui.tag(D.time(t.due)) : "";
     if (diff === 0) return ui.tag(t.dueHasTime ? D.time(t.due) : "Today");
     if (diff === 1) return ui.tag("Tomorrow");
