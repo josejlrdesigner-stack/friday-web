@@ -337,8 +337,15 @@
     await saveDelegate(t, r.who, r.followUp, `Delegated to ${r.who}: ${t.title}. Follow up ${D.short(r.followUp)}.`);
     await log(`D ${t.title} → ${r.who}`, day);
   }
+  // 🗑 Trash (Jose 12-09): erased for good, no ✗ line on any page; ✗ Delete keeps the line as a record
+  async function confirmTrash(t) {
+    const ok = await F.alert({ title: `Trash "${t.title}"?`, message: "Erased for good: gone from Apple Reminders and from every day's page.",
+      buttons: [{ label: "Trash it", kind: "destructive", value: true }, { label: "Cancel", kind: "cancel" }] });
+    if (!ok) return;
+    await F.cmd("delete_todo", { todoID: t.id, trash: true }, "Trashed: " + t.title);
+  }
   async function confirmDelete(t, day) {
-    const ok = await F.alert({ title: `Delete "${t.title}"?`, message: "No longer needed. It's logged in today's record.",
+    const ok = await F.alert({ title: `Delete "${t.title}"?`, message: "No longer needed. It stays on this day's page with ✗, as a record.",
       buttons: [{ label: "Delete  ✗", kind: "destructive", value: true }, { label: "Cancel", kind: "cancel" }] });
     if (!ok) return;
     await F.cmd("delete_todo", { todoID: t.id }, "Deleted: " + t.title);
@@ -367,7 +374,8 @@
     ];
     if (m.delegate) items.push({ label: "Take it back", icon: "arrow.uturn.backward", run: () => F.cmd("set_franklin", { todoID: t.id, meta: fullFC({ ...m, delegate: null }) }, "Taken back: " + t.title) });
     items.push({ label: "Edit…", icon: "pencil", run: () => openTodoEdit(t) });
-    items.push({ label: "Delete  ✗", icon: "trash", danger: true, run: () => confirmDelete(t, day) });
+    items.push({ label: "Delete  ✗  (keep on the page)", icon: "xmark", danger: true, run: () => confirmDelete(t, day) });
+    items.push({ label: "Trash  (erase completely)", icon: "trash", danger: true, run: () => confirmTrash(t) });
     return [{ items }];
   }
   function priorityMenu(t, gc) {
@@ -701,16 +709,16 @@
     const tasks = dayTasks(day).filter((t) => !t.done);
     const handled = {}, dlg = {};
     const nextDay = max(D.add(D.start(day), 1), D.add(today0(), 1));
-    const MARKS = [["✓", "Completed"], ["→", "Forward to tomorrow"], ["•", "In progress"], ["D", "Delegate"], ["✗", "Delete"]];
+    const MARKS = [["✓", "Completed"], ["→", "Forward to tomorrow"], ["•", "In progress"], ["D", "Delegate"], ["✗", "Delete, keep on the page"], ["T", "Trash, erase completely"]];
     const s = F.sheet({
       title: isToday(day) ? "Close out today" : `Close out ${D.md(day)}`,
       leading: { label: "Cancel" }, trailing: { label: "Done", act: "tk-sheet-primary" },
       body: () => `<div class="narrow v g16">
         <div class="tk-card"><div class="tk-row pad"><p class="t15 ink2">Give every task a mark: ✓ done, → forward, • in progress, D delegated, ✗ deleted. Each mark saves right away.</p></div></div>
         <div class="tk-card">${tasks.map((t) => `<div class="tk-row v g8 top pad co">
-            <div class="h g8 fill">${priorityBadge(t.fc)}<span class="t15 ink grow">${esc(t.title)}</span>${handled[t.id] ? `<span class="t17 w7 ${handled[t.id] === "✓" ? "c-done" : handled[t.id] === "✗" ? "c-danger" : "ink2"}">${esc(handled[t.id])}</span>` : ""}</div>
+            <div class="h g8 fill">${priorityBadge(t.fc)}<span class="t15 ink grow">${esc(t.title)}</span>${handled[t.id] ? `<span class="t17 w7 ${handled[t.id] === "✓" ? "c-done" : handled[t.id] === "✗" || handled[t.id] === "T" ? "c-danger" : "ink2"}">${handled[t.id] === "T" ? icon("trash") : esc(handled[t.id])}</span>` : ""}</div>
             ${handled[t.id] === "D" && dlg[t.id] ? `<p class="t13 ink2">${esc(`With ${dlg[t.id].who} · follow up ${D.short(dlg[t.id].followUp)}`)}</p>` : ""}
-            <div class="comarks">${MARKS.map(([sym, label]) => `<button type="button" class="btn ${sym === "✗" ? "destructive" : ""}" data-x="mark" data-sym="${esc(sym)}" data-id="${esc(t.id)}" aria-label="${esc(label)}">${esc(sym)}</button>`).join("")}</div></div>`).join("")
+            <div class="comarks">${MARKS.map(([sym, label]) => `<button type="button" class="btn ${sym === "✗" || sym === "T" ? "destructive" : ""}" data-x="mark" data-sym="${esc(sym)}" data-id="${esc(t.id)}" aria-label="${esc(label)}">${sym === "T" ? icon("trash") : esc(sym)}</button>`).join("")}</div></div>`).join("")
           || `<div class="tk-row"><p class="t15 c-done">Everything on this page is closed out.</p></div>`}</div></div>`,
       foot: `<p class="t13 muted center">${esc(F.prefs().closeOutForwardRest !== "0"
         ? `Anything left unmarked is forwarded to ${D.same(nextDay, D.add(today0(), 1)) ? "tomorrow" : D.wd(nextDay)} when you tap Done.`
@@ -731,8 +739,9 @@
         if (sym === "→") await F.cmd("forward_todos", { ids: [t.id], due: D.key(nextDay) });
         if (sym === "•") await F.cmd("forward_todos", { ids: [t.id], due: D.key(nextDay), inProgress: true });
         if (sym === "✗") await F.cmd("delete_todo", { todoID: t.id });
+        if (sym === "T") await F.cmd("delete_todo", { todoID: t.id, trash: true });
         handled[t.id] = sym; s.update();
-        await log(`${sym} ${t.title}`, day);
+        if (sym !== "T") await log(`${sym} ${t.title}`, day);     // Trash leaves no trace
       } catch (ex) { console.error(ex); F.toast("Couldn't do that: " + F.friendly(ex.message)); }
       finally { busy = false; }
     });
@@ -1056,10 +1065,11 @@
       else if (x === "lists") { const ls2 = openListsSheet(); ls2.onDone = () => { const nl = lists(); ls.splice(0, ls.length, ...nl); if (!ls.some((l) => l.title === d.list) && ls[0]) d.list = ls[0].title; redraw(); }; }
       else if (x === "roles") { const rs = openRolesSheet(); rs.onDone = (renames = {}) => { Object.assign(p, P()); if (d.fc.role && renames[d.fc.role]) d.fc.role = renames[d.fc.role]; redraw(); }; }
       else if (x === "delete") {
-        const ok = await F.alert({ title: `Delete "${d.title}"?`, message: "It's removed from Apple Reminders on all your devices.", buttons: [{ label: "Delete to-do", kind: "destructive", value: true }, { label: "Cancel", kind: "cancel" }] });
+        const ok = await F.alert({ title: `Delete "${d.title}"?`, message: "Both remove it from Apple Reminders on all your devices. Delete keeps a ✗ line on its day's page; Trash erases it completely.",
+          buttons: [{ label: "Delete  ✗  (keep on the page)", kind: "destructive", value: "x" }, { label: "Trash  (erase completely)", kind: "destructive", value: "t" }, { label: "Cancel", kind: "cancel" }] });
         if (!ok) return;
         s.close();
-        await F.cmd("delete_todo", { todoID: todo.id }, "Deleted: " + todo.title);
+        await F.cmd("delete_todo", { todoID: todo.id, ...(ok === "t" ? { trash: true } : {}) }, (ok === "t" ? "Trashed: " : "Deleted: ") + todo.title);
       }
     });
     s.onPrimary = async () => {
