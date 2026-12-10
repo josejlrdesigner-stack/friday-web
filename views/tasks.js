@@ -43,7 +43,9 @@
   const trim = (s) => String(s ?? "").trim();
   const code = (m) => (m?.letter ? m.letter + (m.number ?? "") : null);
   const rankL = (l) => ({ A: 0, B: 1, C: 2 }[l] ?? 3);
-  const fcCmp = (a, b) => rankL(a.fc?.letter) - rankL(b.fc?.letter) || (a.fc?.number ?? 999) - (b.fc?.number ?? 999);
+  // fixed order (then by name), so a task checked off keeps its line with ✓, like a pen mark on the paper page (Jose 12-09)
+  const fcCmp = (a, b) => rankL(a.fc?.letter) - rankL(b.fc?.letter) || (a.fc?.number ?? 999) - (b.fc?.number ?? 999)
+    || String(a.title || "").localeCompare(String(b.title || "")) || String(a.id).localeCompare(String(b.id));
   const QNAMES = { 1: "Q1 · Urgent & important (necessity)", 2: "Q2 · Important, not urgent (Big Rocks)", 3: "Q3 · Urgent, not important (deception)", 4: "Q4 · Neither (waste)" };
   const QSHORT = { 1: "Urgent", 2: "Important", 3: "Interruption", 4: "Waste" };
   const QKIND = { 1: "q1", 2: "q2", 3: "q3", 4: "q4" };
@@ -251,8 +253,9 @@
   }
   function statusMark(t) {
     const m = t.fc || {};
-    const st = t.done ? "done" : m.inProgress ? "prog" : m.delegate ? "dlg" : "";
-    return `<span class="smark ${st}">${t.done ? icon("checkmark") : m.inProgress ? "<b></b>" : m.delegate ? "D" : ""}</span>`;
+    const fwd = F.forwardedHere(t);
+    const st = t.done ? "done" : m.inProgress ? "prog" : m.delegate ? "dlg" : fwd ? "fwd" : "";
+    return `<span class="smark ${st}">${t.done ? icon("checkmark") : m.inProgress ? "<b></b>" : m.delegate ? "D" : fwd ? "→" : ""}</span>`;
   }
   function tags(t, day) {
     const m = t.fc || {}, out = [];
@@ -490,16 +493,20 @@
       ${aMeter(list, day)}</div>
       ${canClose ? ui.actbar([ui.btn({ label: "Close out", icon: "checklist.checked", act: "tk-closeout" })]) : ""}
     </div>`;
+    // → forwarded and ✕ deleted stay in their place on the day's list, like the paper planner (Jose 12-09)
+    const marks = F.dayMarks(day, list.map((t) => t.id));
+    const mnum = (m) => parseInt(String(m.code || "").slice(1), 10) || 999;
     const groups = ["A", "B", "C", ""].map((letter) => {
       const g = list.filter((t) => (t.fc?.letter || "") === letter);
-      if (!g.length) return "";
+      const gone = marks.filter((m) => (m.code ? m.code[0] : "") === letter).sort((x, y) => mnum(x) - mnum(y));
+      if (!g.length && !gone.length) return "";
       const [name, color] = { A: ["A · Vital: must do today", "ink"], B: ["B · Important: should do today", "ink2"], C: ["C · Optional: nice to do", "muted"], "": ["Not prioritized yet", "muted"] }[letter];
       const gc = (l) => list.filter((t) => t.fc?.letter === l).length;
-      return sec(`${ui.label2(name, color)}<span class="sp"></span><span class="t12 w6 muted">${g.length}</span>`,
-        g.map((t) => franklinRow(t, day, gc, { drag: letter ? "day-" + letter : null })).join(""));
+      return sec(`${ui.label2(name, color)}<span class="sp"></span><span class="t12 w6 muted">${g.length + gone.length}</span>`,
+        g.map((t) => franklinRow(t, day, gc, { drag: letter ? "day-" + letter : null })).join("")
+        + gone.map((m) => `<div class="tk-row">${ui.markRow(m)}</div>`).join(""));
     }).join("");
-    const marks = F.dayMarks(day, list.map((t) => t.id));
-    const markSec = marks.length ? sec(`${ui.label2(`Forwarded & deleted · ${marks.length}`, "muted")}`, marks.map((m) => `<div class="tk-row">${ui.markRow(m)}</div>`).join("")) : "";
+    const markSec = "";
     const empty = list.length || marks.length ? "" : sec("", `<div class="tk-row v g12 top pad"><p class="t-secondary">${esc(today ? "Nothing on today's list yet. Add the first thing you want to get done." : `Nothing scheduled for ${dayWord(day)} yet.`)}</p>
       ${ui.actbar([ui.btn({ label: "Add a to-do", icon: "plus", kind: "small", cls: "tinted", act: "tk-new" })])}</div>`);
     // wide (≥1100): 12-column split — the day's list (7) | Big Rocks, schedule, record (5). Narrow: one column, Big Rocks first.
@@ -746,8 +753,9 @@
   // ------------------------------------------------------------ Master page
   function masterPage() {
     const open = openTodos(), tomorrow = D.add(today0(), 1);
-    const undated = open.filter((t) => !t.due).sort(fcCmp);
-    const later = open.filter((t) => t.due && t.due >= tomorrow).sort((a, b) => a.due - b.due);
+    const all2 = [...open, ...doneToday()];      // done today stays where it was, with ✓, until the day is over (Jose 12-09)
+    const undated = all2.filter((t) => !t.due).sort(fcCmp);
+    const later = all2.filter((t) => t.due && t.due >= tomorrow).sort((a, b) => a.due - b.due);
     const gc = (l) => open.filter((t) => t.fc?.letter === l && !t.due).length;
     const row = (t) => franklinRow(t, t.due ? D.start(t.due) : today0(), gc,
       { trailing: !t.due || !isToday(t.due) ? ui.btn({ label: "Put on today", kind: "small", act: "tk-totoday", data: { id: t.id }, aria: `Put ${t.title} on today's list` }) : "" });
@@ -759,7 +767,7 @@
 
   // ------------------------------------------------------------ Lists page
   function listsPage() {
-    const ls = lists(), open = openTodos();
+    const ls = lists(), open = [...openTodos(), ...doneToday()];   // done today stays in its list with ✓
     const far = new Date(8.64e15);
     const body = ls.map((l) => {
       const items = open.filter((t) => t.list === l.title || (l.from || []).includes(t.list)).sort((a, b) => ((a.due || far) - (b.due || far)) || fcCmp(a, b));

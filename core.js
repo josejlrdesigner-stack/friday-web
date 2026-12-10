@@ -444,9 +444,10 @@ const F = (() => {
     },
     /** The to-do circle. fc (optional) shows Franklin status in it, like the app: • in progress, D delegated, ✓ done. */
     check: (on, act, d = {}, label = "", fc = null) => {
-      const st = on ? "on" : fc?.inProgress ? "prog" : fc?.delegate ? "dlg" : "";
-      const say = on ? "Mark not done: " : (st === "prog" ? "In progress. " : st === "dlg" ? "Delegated. " : "") + "Check off: ";
-      return `<button type="button" class="check ${st}" data-act="${esc(act)}" ${data(d)} aria-label="${esc(say + label)}"><i>${st === "dlg" ? "D" : ""}</i></button>`;
+      const st = on ? "on" : fc?.inProgress ? "prog" : fc?.delegate ? "dlg" : d.fwd ? "fwd" : "";
+      const say = on ? "Mark not done: " : (st === "prog" ? "In progress. " : st === "dlg" ? "Delegated. " : st === "fwd" ? "Forwarded. " : "") + "Check off: ";
+      const dd = { ...d }; delete dd.fwd;
+      return `<button type="button" class="check ${st}" data-act="${esc(act)}" ${data(dd)} aria-label="${esc(say + label)}"><i>${st === "dlg" ? "D" : st === "fwd" ? "→" : ""}</i></button>`;
     },
     /** ScreenHeader: the one header every tab uses, so every title starts at the same edge.
      *  Section label (dark shade) + large ink title with the section's icon tile beside it. lead = custom HTML instead of the tile; sec = false for none. */
@@ -958,6 +959,15 @@ F.firstName = () => {
 };
 /** ", Jose" when his name is known, else "" (so lines read "Good morning" rather than naming someone else). */
 F.withName = () => { const n = F.firstName(); return n ? ", " + n : ""; };
+// → status, same as the apps (Jose 12-09): forwarded to the day it's on and not marked since (done, •, D win)
+F.forwardedHere = (t) => {
+  if (!t || t.done || !t.due) return false;
+  const m = t.fc || {}; if (m.inProgress || m.delegate) return false;
+  if (m.lateSince) return true;
+  const p = F.planner && F.planner(); if (!p || !p.days) return false;
+  const k = F.D.key(t.due);
+  return Object.values(p.days).some((d) => (d.marks || []).some((x) => x.kind === "forward" && x.id === t.id && x.to === k));
+};
 F.dayMarks = (date, presentIds = []) => {
   const p = F.planner && F.planner(); if (!p || !p.days) return [];
   const ids = new Set(presentIds);

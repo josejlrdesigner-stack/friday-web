@@ -17,7 +17,8 @@
 
   // ------------------------------------------------------------ helpers
   const plural = (v, w) => `${v} ${w}${v === 1 ? "" : "s"}`;
-  const fcSort = (a, b) => { const k = (t) => [{ A: 0, B: 1, C: 2 }[t.fc?.letter] ?? 3, t.fc?.number ?? 999]; const x = k(a), y = k(b); return x[0] - y[0] || x[1] - y[1]; };
+  const fcSort = (a, b) => { const k = (t) => [{ A: 0, B: 1, C: 2 }[t.fc?.letter] ?? 3, t.fc?.number ?? 999]; const x = k(a), y = k(b); return x[0] - y[0] || x[1] - y[1]
+    || String(a.title || "").localeCompare(String(b.title || "")) || String(a.id).localeCompare(String(b.id)); };   // fixed order: a checked-off task keeps its line
   const dueSort = (a, b) => (a.due ?? Infinity) - (b.due ?? Infinity);
 
   /** store.buckets over open to-dos */
@@ -374,7 +375,7 @@
     const notes = plainNotes(t.notes);
     const rc = F.roleClass(t.fc?.role);
     return `<div class="todorow ${t.done ? "done" : ""} ${rc ? "has-role " + rc : ""}">
-      ${ui.check(t.done, "brief-toggle", { id: t.id }, t.title, t.fc)}
+      ${ui.check(t.done, "brief-toggle", { id: t.id, fwd: F.forwardedHere(t) }, t.title, t.fc)}
       ${priorityBadge(t)}
       <button type="button" class="plain todorow-open" data-act="brief-todo" data-id="${esc(t.id)}" aria-label="${esc(t.title)}. Edit, move or delete">
         <span class="v g2 grow">
@@ -387,10 +388,10 @@
       </button>
     </div>`;
   }
-  function briefDay(title, date, items, strong, empty, extra, late = 0) {
+  function briefDay(title, date, items, strong, empty, extra, late = 0, open = items.length) {
     const shown = items.slice(0, 5);
     return `<div class="h g8 bday">
-        <div class="bday-name"><span class="t15 w6 ink">${esc(title)}</span><span class="h g8 nowrap"><span class="t13 muted">${esc(date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }))}</span>${items.length ? ui.tag(`${items.length} due` + (late > 0 ? ` · ${late} late` : ""), strong ? "ink" : "") : ""}</span></div>
+        <div class="bday-name"><span class="t15 w6 ink">${esc(title)}</span><span class="h g8 nowrap"><span class="t13 muted">${esc(date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }))}</span>${open ? ui.tag(`${open} due` + (late > 0 ? ` · ${late} late` : ""), strong ? "ink" : "") : ""}</span></div>
         <span class="sp"></span>
         ${ui.btn({ icon: "plus", kind: "icon", cls: "small filled", act: "brief-add-todo", data: { day: D.key(date) }, aria: `Add a to-do for ${title.toLowerCase()}` })}
       </div>
@@ -405,9 +406,11 @@
     let body;
     if (!K().remindersAccess()) body = K().accessOffRow("Reminders");
     else {
-      const today = [...b.overdue, ...b.today].sort(fcSort);
+      // what he checked off today stays on today's list with ✓ (Jose 12-09: marked off, never removed)
+      const doneHere = F.todos().filter((t) => t.done && t.due);
+      const today = [...b.overdue, ...b.today, ...doneHere].sort(fcSort);
       const t0 = D.start(new Date());
-      body = briefDay("Today", t0, today, true, "Nothing due today.", b.overdue.length + b.today.length, b.overdue.length)
+      body = briefDay("Today", t0, today, true, "Nothing due today.", today.length, b.overdue.length, b.overdue.length + b.today.length)
         + '<div class="divider"></div>'
         + briefDay("Tomorrow", D.add(t0, 1), b.tomorrow, false, "Nothing on the docket yet.", b.tomorrow.length);
     }
