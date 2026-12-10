@@ -346,7 +346,7 @@
   }
   async function confirmDelete(t, day) {
     const ok = await F.alert({ title: `Delete "${t.title}"?`, message: "No longer needed. It stays on this day's page with ✗, as a record.",
-      buttons: [{ label: "Delete  ✗", kind: "destructive", value: true }, { label: "Cancel", kind: "cancel" }] });
+      buttons: [{ label: "Delete  ✗", value: true }, { label: "Cancel", kind: "cancel" }] });
     if (!ok) return;
     await F.cmd("delete_todo", { todoID: t.id }, "Deleted: " + t.title);
     await log("✗ " + t.title, day);
@@ -374,7 +374,7 @@
     ];
     if (m.delegate) items.push({ label: "Take it back", icon: "arrow.uturn.backward", run: () => F.cmd("set_franklin", { todoID: t.id, meta: fullFC({ ...m, delegate: null }) }, "Taken back: " + t.title) });
     items.push({ label: "Edit…", icon: "pencil", run: () => openTodoEdit(t) });
-    items.push({ label: "Delete  ✗  (keep on the page)", icon: "xmark", danger: true, run: () => confirmDelete(t, day) });
+    items.push({ label: "Delete  ✗  (keep on the page)", icon: "xmark", run: () => confirmDelete(t, day) });
     items.push({ label: "Trash  (erase completely)", icon: "trash", danger: true, run: () => confirmTrash(t) });
     return [{ items }];
   }
@@ -716,9 +716,9 @@
       body: () => `<div class="narrow v g16">
         <div class="tk-card"><div class="tk-row pad"><p class="t15 ink2">Give every task a mark: ✓ done, → forward, • in progress, D delegated, ✗ deleted. Each mark saves right away.</p></div></div>
         <div class="tk-card">${tasks.map((t) => `<div class="tk-row v g8 top pad co">
-            <div class="h g8 fill">${priorityBadge(t.fc)}<span class="t15 ink grow">${esc(t.title)}</span>${handled[t.id] ? `<span class="t17 w7 ${handled[t.id] === "✓" ? "c-done" : handled[t.id] === "✗" || handled[t.id] === "T" ? "c-danger" : "ink2"}">${handled[t.id] === "T" ? icon("trash") : esc(handled[t.id])}</span>` : ""}</div>
+            <div class="h g8 fill">${priorityBadge(t.fc)}<span class="t15 ink grow">${esc(t.title)}</span>${handled[t.id] ? `<span class="t17 w7 ${handled[t.id] === "✓" ? "c-done" : handled[t.id] === "T" ? "c-danger" : "ink2"}">${handled[t.id] === "T" ? icon("trash") : esc(handled[t.id])}</span>` : ""}</div>
             ${handled[t.id] === "D" && dlg[t.id] ? `<p class="t13 ink2">${esc(`With ${dlg[t.id].who} · follow up ${D.short(dlg[t.id].followUp)}`)}</p>` : ""}
-            <div class="comarks">${MARKS.map(([sym, label]) => `<button type="button" class="btn ${sym === "✗" || sym === "T" ? "destructive" : ""}" data-x="mark" data-sym="${esc(sym)}" data-id="${esc(t.id)}" aria-label="${esc(label)}">${sym === "T" ? icon("trash") : esc(sym)}</button>`).join("")}</div></div>`).join("")
+            <div class="comarks">${MARKS.map(([sym, label]) => `<button type="button" class="btn ${sym === "T" ? "destructive" : ""}" data-x="mark" data-sym="${esc(sym)}" data-id="${esc(t.id)}" aria-label="${esc(label)}">${sym === "T" ? icon("trash") : esc(sym)}</button>`).join("")}</div></div>`).join("")
           || `<div class="tk-row"><p class="t15 c-done">Everything on this page is closed out.</p></div>`}</div></div>`,
       foot: `<p class="t13 muted center">${esc(F.prefs().closeOutForwardRest !== "0"
         ? `Anything left unmarked is forwarded to ${D.same(nextDay, D.add(today0(), 1)) ? "tomorrow" : D.wd(nextDay)} when you tap Done.`
@@ -1066,7 +1066,7 @@
       else if (x === "roles") { const rs = openRolesSheet(); rs.onDone = (renames = {}) => { Object.assign(p, P()); if (d.fc.role && renames[d.fc.role]) d.fc.role = renames[d.fc.role]; redraw(); }; }
       else if (x === "delete") {
         const ok = await F.alert({ title: `Delete "${d.title}"?`, message: "Both remove it from Apple Reminders on all your devices. Delete keeps a ✗ line on its day's page; Trash erases it completely.",
-          buttons: [{ label: "Delete  ✗  (keep on the page)", kind: "destructive", value: "x" }, { label: "Trash  (erase completely)", kind: "destructive", value: "t" }, { label: "Cancel", kind: "cancel" }] });
+          buttons: [{ label: "Delete  ✗  (keep on the page)", value: "x" }, { label: "Trash  (erase completely)", kind: "destructive", value: "t" }, { label: "Cancel", kind: "cancel" }] });
         if (!ok) return;
         s.close();
         await F.cmd("delete_todo", { todoID: todo.id, ...(ok === "t" ? { trash: true } : {}) }, (ok === "t" ? "Trashed: " : "Deleted: ") + todo.title);
