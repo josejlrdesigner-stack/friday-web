@@ -25,7 +25,7 @@
     session: null, context: "brief", openingHandled: false, lastOpening: null, setupOffered: false, mode: "idle",
   };
   const NO_KEY = "Add your Anthropic API key to use Friday here: tap the gear above, then Claude › API key. It also reaches your iPhone, scrambled.";
-  const SETUP_LINE = "Hi Jose. Your planner isn't set up yet. Want me to walk you through it? Six quick questions, about three minutes. Say yes, or tell me what you need.";
+  const SETUP_LINE = () => "Hi" + F.withName() + ". Your planner isn't set up yet. Want me to walk you through it? Six quick questions, about three minutes. Say yes, or tell me what you need.";
 
   const stored = () => (F.S.payload?.webchat?.value || []);
   const allLines = () => [...stored(), ...C.local.filter((l) => !stored().some((s) => s.id === l.id))];
@@ -45,7 +45,7 @@
   // ------------------------------------------------------------ the opening line (FranklinCoach.openingLine)
   function plannerSetUp() { const p = F.planner(); return !!(p && (p.values || []).length && (p.roles || []).length); }
   function openingLine(ctx) {
-    if (!plannerSetUp()) return SETUP_LINE;
+    if (!plannerSetUp()) return SETUP_LINE();
     const [kind, page] = String(ctx || "brief").split(":");
     if (kind === "tasks") return ({ Week: "You're on your week. Want to plan it, or ask me about Big Rocks?", Values: "You're on your values and goals. Want help writing them, or a quick explanation?",
       Master: "You're on your master list. Want to move something onto today, or plan your day?", Lists: "You're on your lists. What should I add or look up?" })[page]
@@ -56,7 +56,7 @@
       || "Coach here. Which part do you want to work on: values, roles, the time matrix, or your rules?";
     if (kind === "calendar") return "You're on your calendar. Want to add or move something?";
     if (kind === "mail") return "You're in mail. Want me to read your latest, or find something?";
-    return "What do you need, Jose?";
+    return "What do you need" + F.withName() + "?";
   }
 
   // ------------------------------------------------------------ greetings (Friday.swift: one per part of the day)
@@ -156,7 +156,7 @@
     const lines = allLines().filter((l) => ["user", "friday", "action", "note"].includes(l.role));
     const sc = C.dlg.querySelector("#fc-scroll");
     const atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
-    box.innerHTML = (lines.length ? "" : bubble({ role: "friday", text: "Good to see you, Jose. Type below. Ask about your day, or tell me what to add." }))
+    box.innerHTML = (lines.length ? "" : bubble({ role: "friday", text: "Good to see you" + F.withName() + ". Type below. Ask about your day, or tell me what to add." }))
       + lines.map(bubble).join("")
       + (C.busy ? `<div class="fc-thinking h g8">${ui.spinner()}<span class="label2 friday">Thinking · ${esc(C.who)}</span></div>` : "");
     if (atBottom || C.busy || C.local.length) sc.scrollTop = sc.scrollHeight;
@@ -176,7 +176,7 @@
     const now = Date.now();
     if (!plannerSetUp() && (!C.lastOpening || now - C.lastOpening.at > 600000)) {
       C.lastOpening = { ctx: C.context, at: now }; C.setupOffered = true;
-      addLine("friday", SETUP_LINE, { brain: "BRIEF" }); return;
+      addLine("friday", SETUP_LINE(), { brain: "BRIEF" }); return;
     }
     if (greetingNote() && (apiKey() || F.DEMO)) { await send("(Jose just opened the app. Greet him.)", { hidden: true }); return; }
     const recent = [...allLines()].reverse().find((l) => l.role === "friday");
@@ -209,7 +209,7 @@
       if (justHi) text = "(Jose just said hi to you. \"Friday\" is your name, not the weekday. Say hi back in a few words and ask what he needs.)";
     }
     // yes to the setup offer opens the 6 questions
-    if (!hidden && C.setupOffered && lastFriday === SETUP_LINE && YES.test(raw.trim())) {
+    if (!hidden && C.setupOffered && lastFriday === SETUP_LINE() && YES.test(raw.trim())) {
       C.setupOffered = false;
       addLine("friday", "Opening the setup. Six quick questions.", { brain: "PLANNER" });
       if (F.openSetup) { C.dlg?.close(); F.openSetup("diagnostic"); }
@@ -226,7 +226,7 @@
     setBusy(true, model().short);
     try {
       let reply;
-      if (F.DEMO) { await new Promise((r) => setTimeout(r, 900)); reply = justHi ? "Right here, Jose. What's up?" : "This is the demo. Signed in, I'd answer using your real tasks, calendar, planner and email."; }
+      if (F.DEMO) { await new Promise((r) => setTimeout(r, 900)); reply = justHi ? "Right here" + F.withName() + ". What's up?" : "This is the demo. Signed in, I'd answer using your real tasks, calendar, planner and email."; }
       else reply = await askClaude(text);
       addLine("friday", reply, { brain: model().short });
     } catch (e) {
@@ -286,10 +286,10 @@
         }
         s.messages = messages;
         const t = content.filter((b) => b.type === "text").map((b) => b.text).join(" ").trim();
-        return t || "Done, Jose.";
+        return t || "Done" + F.withName() + ".";
       }
       s.messages = messages;
-      return "That took more steps than I expected, Jose. Check the dashboard to see what changed.";
+      return "That took more steps than I expected" + F.withName() + ". Check the dashboard to see what changed.";
     } catch (e) { s.messages = s.messages.slice(0, start); throw e; }
   }
 

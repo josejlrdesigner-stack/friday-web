@@ -32,6 +32,8 @@ const F = (() => {
     fromRef: (s) => (s == null ? null : new Date((s + REF_EPOCH) * 1000)),
     toRef: (d) => d.getTime() / 1000 - REF_EPOCH,
     weekStart: (d) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); return new Date(x.getFullYear(), x.getMonth(), x.getDate() - x.getDay()); },
+    /** The week being planned (owner 12-12): this week, except on Saturday, when it's the week that starts tomorrow. Same as the app. */
+    planningWeek: (now = new Date()) => { const ws = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - d.getDay()); const t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1); return ws(t).getTime() !== ws(now).getTime() ? ws(t) : ws(now); },
     time: (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
     hhmm: (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`,
     wide: (d) => d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }),
@@ -212,13 +214,15 @@ const F = (() => {
         case "delete_todo": if (t) byId.delete(c.todoID); break;
         case "move_todo": if (t) { t.due = c.due ? new Date(c.due + "T00:00") : null; t.dueHasTime = false; t.pending = true;
           // Store.moveTodo: moved to another day it is re-prioritized there, unless the Task Engine rule keeps letters
-          if (!rule("forwardKeepsLetter", false) && (!t.due || !D.same(t.due, new Date()))) t.fc = { ...t.fc, letter: null, number: null }; } break;
+          if (!rule("forwardKeepsLetter", true) && (!t.due || !D.same(t.due, new Date()))) t.fc = { ...t.fc, letter: null, number: null }; } break;
         case "set_franklin": if (t) { t.fc = { ...t.fc, ...c.meta }; t.pending = true; } break;
         case "update_todo": if (t) { Object.assign(t, { title: c.title ?? t.title, list: c.list ?? t.list, notes: c.notes ?? t.notes, important: c.important ?? t.important,
           due: c.hasDue === false ? null : c.due ? new Date(c.due + "T" + (c.time || "00:00")) : t.due, dueHasTime: c.hasDue === false ? false : (c.time ? true : (c.due ? false : t.dueHasTime)) });
           if (c.fc) t.fc = { ...t.fc, ...c.fc }; if (c.repeat) t.repeats = c.repeat !== "never"; t.pending = true; } break;
-        case "forward_todos": for (const id of c.ids || []) { const x = byId.get(id); if (x) { x.due = c.due ? new Date(c.due + "T00:00") : null; x.dueHasTime = false; if (!c.keepLetter && !rule("forwardKeepsLetter", false)) { x.fc = { ...x.fc, letter: null, number: null }; } if (c.inProgress) x.fc.inProgress = true; x.pending = true; } } break;
-        case "renumber": (c.ids || []).forEach((id, i) => { const x = byId.get(id); if (x) { x.fc = { ...x.fc, letter: c.letter, number: i + 1 }; x.pending = true; } }); break;
+        case "forward_todos": for (const id of c.ids || []) { const x = byId.get(id); if (x) { x.due = c.due ? new Date(c.due + "T00:00") : null; x.dueHasTime = false; if (!c.keepLetter && !rule("forwardKeepsLetter", true)) { x.fc = { ...x.fc, letter: null, number: null }; } if (c.inProgress) x.fc.inProgress = true; x.pending = true; } } break;
+        case "renumber": { // done ones keep their numbers (same as the app's Store.renumber)
+          const taken = new Set([...byId.values()].filter((x) => x.done && x.fc?.letter === c.letter).map((x) => x.fc.number)); let k = 0;
+          (c.ids || []).forEach((id) => { const x = byId.get(id); do { k++; } while (taken.has(k)); if (x) { x.fc = { ...x.fc, letter: c.letter, number: k }; x.pending = true; } }); break; }
       }
     }
     return [...byId.values()];
@@ -259,16 +263,27 @@ const F = (() => {
     Object.values(p.days || {}).forEach((d) => add(d && d.record));
     return s;
   }
+  /** Each role keeps its own color for good (usability re-test: deleting one role recolored the others). A role
+   *  without one gets its old place-based color if free, else the first free one. Same rule as Franklin.swift. */
+  function assignRoleHues(p) {
+    const roles = p.roles || [], used = new Set(roles.map((r) => r.hue).filter((h) => Number.isInteger(h)));
+    roles.forEach((r, i) => {
+      if (Number.isInteger(r.hue)) return;
+      let h = i % 8; if (used.has(h)) { h = [0, 1, 2, 3, 4, 5, 6, 7].find((x) => !used.has(x)) ?? i % 8; }
+      r.hue = h; used.add(h);
+    });
+  }
   async function savePlanner(mutate) {
     await writeSection("prefs", (v) => {
       v = v || {}; const p = JSON.parse(v.franklinPlanner || "{}");
       const before = plannerIDs(p);
       mutate(p);
+      assignRoleHues(p);
       // what this edit removed is a real delete: record it so the apps' union merge keeps it gone (sync fix 11-19)
       const now = plannerIDs(p);
       const tomb = new Set([...(p.deleted || []).map((x) => String(x).toUpperCase()), ...[...before].filter((i) => !now.has(i))]);
       now.forEach((i) => tomb.delete(i));
-      if (tomb.size) p.deleted = [...tomb].sort().slice(-400); else delete p.deleted;
+      if (tomb.size) p.deleted = [...tomb].sort().slice(-2000); else delete p.deleted;
       v.franklinPlanner = JSON.stringify(p); return v;
     });
     render();
@@ -388,9 +403,11 @@ const F = (() => {
   const ROLE_HUES = [["#FF0080", "#A0145F", "#FFE0EF"], ["#00B8D9", "#0A6573", "#D6F5FA"], ["#9D00FF", "#6A00B0", "#EFDDFF"], ["#0063FF", "#0055C4", "#DCE8FF"],
     ["#FF6B00", "#B35400", "#FFE6D3"], ["#8AA600", "#4F6400", "#EAF2C2"], ["#A2845E", "#694F2E", "#EDE1CF"], ["#4A2D8A", "#4A2D8A", "#E8E0F5"]];
   /** "rcN" for a role name (wraps after 8), "" when it isn't one of the roles. */
-  const roleClass = (name) => { const i = roleIndex(name); return i < 0 ? "" : "rc" + (i % ROLE_HUES.length); };
+  /** The role's own color slot (its saved hue; older roles without one fall back to their place). */
+  const roleHue = (name) => { const i = roleIndex(name); if (i < 0) return -1; const h = planner()?.roles?.[i]?.hue; return Number.isInteger(h) ? h : i; };
+  const roleClass = (name) => { const i = roleHue(name); return i < 0 ? "" : "rc" + (i % ROLE_HUES.length); };
   /** {fill, dark, tint} hex colors for a role name, or null. */
-  const roleColor = (name) => { const i = roleIndex(name); if (i < 0) return null; const [fill, dark, tint] = ROLE_HUES[i % ROLE_HUES.length]; return { fill, dark, tint, next: ROLE_HUES[(i + 1) % ROLE_HUES.length][0], index: i }; };
+  const roleColor = (name) => { const i = roleHue(name); if (i < 0) return null; const [fill, dark, tint] = ROLE_HUES[i % ROLE_HUES.length]; return { fill, dark, tint, next: ROLE_HUES[(i + 1) % ROLE_HUES.length][0], index: i }; };
 
   // ------------------------------------------------------------ UI kit (HTML strings; every piece mirrors a SwiftUI component)
   const attrs = (o = {}) => Object.entries(o).filter(([, v]) => v != null && v !== false).map(([k, v]) => (v === true ? k : `${k}="${esc(v)}"`)).join(" ");
@@ -485,7 +502,12 @@ const F = (() => {
     el.innerHTML = `<span>${esc(t)}</span>${opts.undo ? '<button type="button" class="btn link" id="toast-undo">Undo</button>' : ""}`;
     el.classList.toggle("has-undo", !!opts.undo);
     if (opts.undo) $("#toast-undo").onclick = async () => { el.classList.remove("show"); try { await opts.undo(); } catch (e) { toast("Couldn't undo: " + friendly(e.message)); } };
-    el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), opts.undo ? 5000 : 3200);
+    // usability re-test E (owner): Undo 8 s, a delete 10 s, a plain note 4 s; the clock stops while the pointer or a finger is on it
+    const ms = !opts.undo ? 4000 : /^(Deleted|Trashed|Removed|Delete)/.test(t) ? 10000 : 8000;
+    const arm = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), ms); };
+    el.onpointerenter = el.onpointerdown = () => clearTimeout(toastTimer);
+    el.onpointerleave = el.onpointerup = el.onpointercancel = () => { if (el.classList.contains("show")) arm(); };
+    el.classList.add("show"); arm();
   }
 
   /** A sheet with the app's SheetBar: leading = secondary (Cancel/Back/Later), trailing = primary (Save/Done/Add).
@@ -660,7 +682,7 @@ const F = (() => {
   const on = (name, fn) => { actions[name] = fn; };
   // the pick-a-day pop-up (pickDate)
   const pk = (el) => el.closest("dialog")?._pick;
-  on("pk-day", (el) => { const p = pk(el); if (!p) return; const d = D.parse(el.dataset.day); p.st.pick = d;
+  on("pk-day", (el) => { const p = pk(el); if (!p) return; const d = D.parse(el.dataset.day); p.st.pick = d; p.st.q = el.dataset.q || null;
     if (d.getMonth() !== p.st.month.getMonth() || d.getFullYear() !== p.st.month.getFullYear()) p.st.month = new Date(d.getFullYear(), d.getMonth(), 1);
     p.api.update(); });
   on("pk-step", (el) => { const p = pk(el); if (!p) return; const m = p.st.month; p.st.month = new Date(m.getFullYear(), m.getMonth() + Number(el.dataset.n), 1); p.api.update(); });
@@ -758,8 +780,13 @@ const F = (() => {
    *  always six weeks tall so it never changes size. pickDate({title, confirm, value: Date, onPick(Date)}). */
   function pickDate({ title, confirm = "Go", value, onPick }) {
     const today = D.start(new Date());
-    const nextMonday = (() => { let d = D.add(today, 1); while (d.getDay() !== 1) d = D.add(d, 1); return d; })();
-    const quick = [["Today", today], ["Tomorrow", D.add(today, 1)], ["Next week", nextMonday]];
+    // weeks start on Sunday: "Next week" is next Sunday, with its date (QA 12-12 #15, same as the apps)
+    const nextSunday = (() => { let d = D.add(today, 1); while (d.getDay() !== 0) d = D.add(d, 1); return d; })();
+    const fmtQ = (d) => d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    // Saturday: next Sunday is tomorrow, so the third chip means a week from today (design round 3 NEW-R2, as the app)
+    const quick = D.same(nextSunday, D.add(today, 1))
+      ? [["Today", today], ["Tomorrow", D.add(today, 1)], ["In a week · " + fmtQ(D.add(today, 7)), D.add(today, 7)]]
+      : [["Today", today], ["Tomorrow", D.add(today, 1)], ["Next week · " + fmtQ(nextSunday), nextSunday]];
     const st = { pick: D.start(value || today), month: new Date((value || today).getFullYear(), (value || today).getMonth(), 1) };
     const body = () => {
       const m = st.month, lead = m.getDay(), days = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -772,7 +799,9 @@ const F = (() => {
           aria-pressed="${on}" aria-label="${esc(d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }) + (isToday ? ", today" : ""))}"><span>${n}</span></button>`);
       }
       return `<div class="pk v g16">
-        <div class="pk-quick">${quick.map(([l, d]) => ui.btn({ label: l, kind: D.same(d, st.pick) ? "primary" : "", act: "pk-day", data: { day: D.key(d) } })).join("")}</div>
+        ${(() => { // only the chosen quick pick lights up (Saturday: Tomorrow = Next week; QA round 2 N12)
+          const first = (quick.find(([, d]) => D.same(d, st.pick)) || [])[0], chosen = st.q && quick.some(([l, d]) => l === st.q && D.same(d, st.pick)) ? st.q : first;
+          return `<div class="pk-quick">${quick.map(([l, d]) => ui.btn({ label: l, kind: l === chosen ? "primary" : "", act: "pk-day", data: { day: D.key(d), q: l } })).join("")}</div>`; })()}
         <div class="card pk-month">
           <div class="pk-head"><h3>${esc(m.toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</h3>
             ${ui.btn({ kind: "icon", filled: true, icon: "chevron.left", act: "pk-step", data: { n: -1 }, aria: "Previous month" })}${ui.btn({ kind: "icon", filled: true, icon: "chevron.right", act: "pk-step", data: { n: 1 }, aria: "Next month" })}</div>
@@ -988,6 +1017,45 @@ F.forwardedHere = (t) => {
   const k = F.D.key(t.due);
   return Object.values(p.days).some((d) => (d.marks || []).some((x) => x.kind === "forward" && x.id === t.id && x.to === k));
 };
+/** Milestones grouped under the goal each serves, then the unlinked ones (12-12 usability, same as the app).
+ *  render(g) → a row's HTML; head(text) → a small group heading. */
+/** Ask before deleting a planner line (QA 12-12: goals, milestones, values and Big Rocks went in one tap). true = delete. */
+F.confirmDelete = async (name) => {
+  const t = String(name || "").trim();
+  return !!(await F.alert({ title: `Delete ${t ? "\u201C" + t + "\u201D" : "this line"}?`, message: "You can undo right after.",
+    buttons: [{ label: "Delete", kind: "destructive", value: true }, { label: "Cancel", kind: "cancel" }] }));
+};
+/** A Big Rock's calendar blocks ("Big Rock: <title>") in its week, matched by title like the apps. */
+F.rockEvents = (title, weekStart) => {
+  // "Big Rock: x", and the older "Big Rock · x" form (QA round 2 N2/16a; the app renames those when it sees them)
+  const a = D.start(weekStart), b = D.add(a, 7), norm = (x) => String(x || "").trim().replace(/\s+/g, " ").toLowerCase();
+  const want = norm(title);
+  return F.events().filter((e) => { const t = String(e.title || "").trim(); const m = t.match(/^big rock\s*[:·]\s*(.*)$/i);
+    return !e.allDay && e.start < b && e.end > a && m && norm(m[1]) === want; });
+};
+/** Once a delete is final (Undo gone, 30 s), links to it are cleared: a goal never points at a deleted value, a
+ *  milestone at a deleted goal, a Big Rock at a deleted role (usability re-test C, same as the app). */
+F.pruneLinksLater = () => setTimeout(() => {
+  const dangling = (p) => {
+    const up = (x) => String(x || "").toUpperCase(), has = (list, id) => (list || []).some((x) => up(x.id) === up(id));
+    let n = 0;
+    for (const g of p.longGoals || []) if (g.valueID && !has(p.values, g.valueID)) { delete g.valueID; n++; }
+    for (const g of p.midGoals || []) if (g.parentID && !has(p.longGoals, g.parentID)) { delete g.parentID; n++; }
+    for (const w of Object.values(p.weeks || {})) for (const r of w.rocks || []) if (r.roleID && !has(p.roles, r.roleID)) { delete r.roleID; n++; }
+    return n;
+  };
+  if (dangling(JSON.parse(JSON.stringify(F.planner?.() || {})))) F.savePlanner((p) => { dangling(p); });
+}, 30000);
+/** "1 milestone", "2 milestones": every count reads right (usability re-test m13). */
+F.plural = (n, w, many) => `${n} ${n === 1 ? w : (many || w + "s")}`;
+F.groupMilestones = (p, render, head) => {
+  const ids = new Set((p.longGoals || []).map((g) => g.id)), mids = p.midGoals || [];
+  let out = "";
+  for (const lg of p.longGoals || []) { const kids = mids.filter((m) => m.parentID === lg.id); if (kids.length) out += head("Toward: " + lg.title) + kids.map(render).join(""); }
+  const loose = mids.filter((m) => !m.parentID || !ids.has(m.parentID));
+  if (loose.length) out += (loose.length < mids.length ? head("Not linked to a goal yet") : "") + loose.map(render).join("");
+  return out;
+};
 F.dayMarks = (date, presentIds = []) => {
   const p = F.planner && F.planner(); if (!p || !p.days) return [];
   const ids = new Set(presentIds);
@@ -997,7 +1065,9 @@ F.compassFor = (p, d) => {
   if (!p) return "";
   const day = p.days?.[F.D.key(d)] || {};
   if (day.actAs != null) return String(day.actAs).trim();
-  const w = p.weeks?.[F.D.key(F.D.weekStart(d))] || {};
+  // Saturday rule (owner, same as the app): today on the last day of a week shows NEXT week's Compass
+  const wk = F.D.same(d, new Date()) ? F.D.planningWeek() : F.D.weekStart(d);
+  const w = p.weeks?.[F.D.key(wk)] || {};
   if (String(w.compass || "").trim()) return String(w.compass).trim();
   if (String(p.actAs || "").trim()) return String(p.actAs).trim();
   return String(w.suggestedCompass || "").trim();

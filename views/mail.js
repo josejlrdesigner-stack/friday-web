@@ -902,7 +902,8 @@
         // phones: Compose as a 44 px icon here too, so the labelled row (Select · Compose) can step aside; Select stays in the filter menu
         + (hasAccounts ? ui.btn({ icon: "square.and.pencil", kind: "icon", cls: "primary-ic m-ph-compose", act: "mail-compose", aria: "Compose a new email", title: "Compose" }) : ""),
       actions: (hasAccounts ? ui.btn({ label: M.selecting ? "Done" : "Select", act: "mail-select" }) : "")
-        + ui.btn({ label: "Compose", icon: "square.and.pencil", kind: "primary", act: "mail-compose", aria: "Compose a new email" }) });
+        // no account yet: no Compose; the empty screen's "Connect email" is the one action (design minor 12)
+        + (hasAccounts ? ui.btn({ label: "Compose", icon: "square.and.pencil", kind: "primary", act: "mail-compose", aria: "Compose a new email" }) : "") });
     const header = head();
     if (!hasAccounts) {
       return `<div class="mhead">${header}</div><div class="mnone v g16">
@@ -1311,7 +1312,7 @@
   F.on("mail-bulk-move", () => openMove(pickedMessages(X0()), endSelect));
   F.on("mail-bulk-delete", async () => {
     const X = X0(), ms = pickedMessages(X), inTrash = ms.every((m) => isInTrash(X, m));
-    const ok = await F.alert({ title: inTrash ? `Delete ${ms.length} emails forever?` : `Move ${ms.length} emails to Trash?`, message: inTrash ? "They're already in Trash. This can't be undone." : "",
+    const ok = await F.alert({ title: inTrash ? `Delete ${F.plural(ms.length, "email")} forever?` : `Move ${F.plural(ms.length, "email")} to Trash?`, message: inTrash ? "They're already in Trash. This can't be undone." : "",
       buttons: [{ label: inTrash ? "Delete forever" : "Move to Trash", kind: "destructive", value: true }, { label: "Cancel", kind: "cancel" }] });
     if (!ok) return;
     endSelect(); await trashAll(X, ms);
@@ -1496,7 +1497,7 @@
     const ok = () => (many || trim(d.title)) && (d.status !== "Delegated" || trim(d.delegate));
     const sw = (id, f, on) => `<span class="switch"><input id="${id}" type="checkbox" role="switch" data-f="${f}" ${on ? "checked" : ""}></span>`;
     const body = () => `<div class="narrow form te mtask">
-      ${many ? `<div class="fsec"><div class="fhead">${rows.length} tasks, one per email</div><div class="fgroup">${rows.map((r) => `<div class="frow"><span class="lbl t15 ell">${esc(r.m.subject || "(no subject)")}</span><span class="t13 muted ell mt-from">${esc(senderName(r.m))}</span></div>`).join("")}</div>
+      ${many ? `<div class="fsec"><div class="fhead">${F.plural(rows.length, "task")}, one per email</div><div class="fgroup">${rows.map((r) => `<div class="frow"><span class="lbl t15 ell">${esc(r.m.subject || "(no subject)")}</span><span class="t13 muted ell mt-from">${esc(senderName(r.m))}</span></div>`).join("")}</div>
           <p class="ffoot">Each task is named after its email, with the sender in its notes. Everything below applies to all of them.</p></div>`
         : `<div class="fsec"><div class="fgroup"><div class="frow"><input id="mt-title" class="bare" placeholder="Task" value="${esc(d.title)}" data-f="title" aria-label="Task" autocomplete="off"></div></div></div>`}
       <div class="fsec"><div class="fhead">Priority</div><div class="fgroup">
@@ -1517,7 +1518,7 @@
       ${many ? "" : `<div class="fsec"><div class="fhead">Notes</div><div class="fgroup"><div class="frow"><textarea id="mt-notes" class="bare" rows="3" data-f="notes" aria-label="Notes">${esc(d.notes)}</textarea></div></div></div>`}
       <div class="fsec"><div class="fgroup"><div class="frow"><label class="lbl" for="mt-arch">${many ? "Archive the emails after" : "Archive the email after"}</label>${sw("mt-arch", "archive", d.archive)}</div></div></div>
     </div>`;
-    const s = F.sheet({ title: many ? `Make ${rows.length} tasks` : "Make a task", leading: { label: "Cancel" },
+    const s = F.sheet({ title: many ? `Make ${F.plural(rows.length, "task")}` : "Make a task", leading: { label: "Cancel" },
       trailing: () => ({ label: "Add", act: "mail-task-save", disabled: !ok() }), body, id: "mail-task" });
     const primary = () => s.el.querySelector('[data-act="mail-task-save"]');
     if (!many) s.el.querySelector("#mt-title")?.focus();
@@ -1550,7 +1551,7 @@
       if (archive.length) cmds.push(["mail_archive", ids(archive)]);
       s.close();
       if (archive.some((x) => x.id === selectedId())) closeMessage();
-      try { await send(cmds, (many ? `${rows.length} tasks added` : "Task added") + (archive.length ? " · email archived" : "")); } catch {}
+      try { await send(cmds, (many ? `${F.plural(rows.length, "task")} added` : "Task added") + (archive.length ? " · email archived" : "")); } catch {}
     };
     return s;
   }

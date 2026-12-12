@@ -142,6 +142,15 @@
       // today: the next full hour from NOW (a day passed in is often midnight → a 1:00 AM block in the past, 12-12)
       let start = new Date(Date.now() + 3600000); start.setMinutes(0, 0, 0);
       if (opts.day && !D.same(opts.day, new Date()) && opts.day > new Date()) start = new Date(opts.day.getFullYear(), opts.day.getMonth(), opts.day.getDate(), 9, 0);
+      // Block time (a title handed in): the first free hour from there, half-hour steps, ending by 10 PM (12-12, same as the app)
+      if (!(opts.start instanceof Date) && opts.title) {
+        const limit = new Date(start); limit.setHours(22, 0, 0, 0);
+        const busy = eventsOn(start).filter((e) => !e.allDay);
+        for (let s = new Date(start); s.getTime() + 3600000 <= limit.getTime(); s = new Date(s.getTime() + 1800000)) {
+          const e = new Date(s.getTime() + 3600000);
+          if (!busy.some((x) => x.start < e && x.end > s)) { start = s; break; }
+        }
+      }
       if (opts.start instanceof Date) start = new Date(opts.start);   // a tapped slot on the time grid
       d.start = start; d.end = new Date(start.getTime() + 3600000);
       if (opts.title) d.title = opts.title;

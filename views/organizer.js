@@ -89,6 +89,8 @@
   const data = () => norm(F.planner() || {});
   const weekKey = (d) => D.key(D.weekStart(d));
   const week = (p, d = new Date()) => p.weeks[weekKey(d)] || { rocks: [], saw: {}, sawDone: {} };
+  // the week being planned: on Saturday the one that starts tomorrow (owner 12-12, same as the app)
+  const PW = () => D.planningWeek(), ahead = () => !D.same(D.planningWeek(), D.weekStart(new Date()));
   const updWeek = (p, d, f) => { const k = weekKey(d); const w = p.weeks[k] || { rocks: [], saw: {}, sawDone: {} }; f(w); p.weeks[k] = w; };
   const save = (f) => F.savePlanner((p) => { norm(p); f(p); norm(p); });
   const profile = () => data().profile || blankProfile();
@@ -642,7 +644,7 @@
   const MODULES = [
     { key: "values", name: "Values & Mission", icon: "heart", why: "What matters most, your mission and your standing Compass. The top of the pyramid." },
     { key: "goals", name: "Goals", icon: "flag", why: "Where you're headed: long-range goals (1 to 5 years) and the milestones that get you there. Tap any line to change it." },
-    { key: "roles", name: "Roles & Weekly Compass", icon: "person.2", why: "The hats you wear and this week's Big Rocks for each one." },
+    { key: "roles", name: "Roles & Weekly Compass", icon: "person.2", get why() { return `The hats you wear and ${ahead() ? "next week's" : "this week's"} Big Rocks for each one.`; } },
     { key: "matrix", name: "Time Matrix", icon: "square.grid.2x2", why: "Sort work by urgent and important so Quadrant II gets your best time." },
     { key: "engine", name: "Task Engine", icon: "checklist", why: "How A-B-C priorities and the end-of-day marks work, and the rules you want." },
     { key: "energy", name: "Energy & Calendar Defense", icon: "bolt.shield", why: "Your energy peak, a daily focus block for Big Rocks, a buffer for surprises, and set times to batch messages." },
@@ -688,27 +690,27 @@
   }
   function pyramid(p) {
     const t0 = today();
-    const rows = [["Values", p.values.length], ["Goals", p.longGoals.length], ["Roles", p.roles.length], ["Big Rocks this week", week(p).rocks.length],
-      ["Today's A-B-C tasks", openTodos().filter((t) => t.fc.letter && t.due && D.same(t.due, t0)).length]];
+    const rows = [["Values", p.values.length], ["Goals", p.longGoals.length], ["Roles", p.roles.length], [ahead() ? "Big Rocks next week" : "Big Rocks this week", week(p, PW()).rocks.length],
+      ["Today's A-B-C tasks", F.todos().filter((t) => t.fc?.letter && t.due && D.same(t.due, t0)).length]];   // done ones count too (QA round 3)
     // every level is a TAB into the planner, like the paper binder: tap it and you're on that page, ready to type
     const go = ["values", "goals", "roles", "roles", ""];
-    rows[0][0] = "Values & mission"; rows[1][1] = p.longGoals.length + p.midGoals.length;
+    rows[0][0] = "Values & Mission"; rows[1] = ["Goals", `${F.plural(p.longGoals.length, "goal")} · ${F.plural(p.midGoals.length, "milestone")}`];
     return `<div class="v g8">${ui.label2("Turn to a page")}<div class="org-pyr">${rows.map((r, i) =>
-      `<button type="button" class="plain org-pyr-row press" style="margin:0 ${i * 8}px" ${go[i] ? `data-act="org-module" data-m="${go[i]}"` : 'data-act="org-today"'}
-        aria-label="${esc(`${r[0]}, ${r[1]}`)}"><span class="ink w6">${esc(r[0])}</span><span class="sp"></span><span class="${r[1] ? "ink2" : "muted"} num w6">${r[1]}</span>${icon("chevron.right", 'class="chev"')}</button>`).join("")}</div></div>`;
+      `<button type="button" class="plain org-pyr-row press card" style="padding-left:16px" ${go[i] ? `data-act="org-module" data-m="${go[i]}"` : 'data-act="org-today"'}
+        aria-label="${esc(`${r[0]}, ${r[1]}`)}"><span class="ink w6">${esc(r[0])}</span><span class="sp"></span><span class="${r[1] && r[1] !== "0 · 0" ? "ink2" : "muted"} num w6">${r[1]}</span>${icon("chevron.right", 'class="chev"')}</button>`).join("")}</div></div>`;
   }
   function status(m, p) {
     switch (m.key) {
-      case "values": return !p.values.length ? "Not set yet · start here" : `${p.values.length} values · ${p.mission ? "mission set" : "no mission yet"} · ${p.actAs ? "Compass set" : "no standing Compass"}`;
+      case "values": return !p.values.length ? "Not set yet · start here" : `${F.plural(p.values.length, "value")} · ${p.mission ? "mission set" : "no mission yet"} · ${p.actAs ? "Compass set" : "no standing Compass"}`;
       case "goals": { const nd = p.midGoals.filter((g) => g.done).length;
         return !p.longGoals.length && !p.midGoals.length ? "No goals yet · tap to add one"
           : `${p.longGoals.length} goal${p.longGoals.length === 1 ? "" : "s"} · ${p.midGoals.length} milestone${p.midGoals.length === 1 ? "" : "s"}` + (nd ? ` (${nd} done)` : ""); }
-      case "roles": return !p.roles.length ? "No roles yet" : `${p.roles.length} roles · ${week(p).rocks.length} Big Rocks this week`;
+      case "roles": return !p.roles.length ? "No roles yet" : `${F.plural(p.roles.length, "role")} · ${F.plural(week(p, PW()).rocks.length, "Big Rock")} ${ahead() ? "next" : "this"} week`;
       case "matrix": {
         const open = openTodos(), sorted = open.filter((t) => t.fc.quadrant != null), q2 = sorted.filter((t) => t.fc.quadrant === 2).length;
-        return !sorted.length ? `${open.length} tasks not sorted yet` : `${q2} of ${sorted.length} sorted tasks in Quadrant II · ${open.length - sorted.length} to sort`;
+        return !sorted.length ? `${open.length} task${open.length === 1 ? "" : "s"} not sorted yet` : `${q2} of ${sorted.length} sorted tasks in Quadrant II · ${open.length - sorted.length} to sort`;
       }
-      case "engine": return "A-B-C-1-2-3 and the ✓ → • D ✗ marks · your rules";
+      case "engine": return "How priorities and end-of-day marks work";
       case "energy": { const pr = p.profile || blankProfile(); return `Peak ${tm({ h: pr.peakHour, m: pr.peakMinute })} · ` + (hasBlock("focus") ? "deep-work block on" : "no deep-work block yet"); }
     }
     return "";
@@ -758,7 +760,7 @@
     if (k === "goal") await save((p) => p.longGoals.push({ id: F.uuid(), title: t, target: "", done: false }));
     if (k === "mile") await save((p) => p.midGoals.push({ id: F.uuid(), title: t, target: "", done: false }));
     if (k === "role") await save((p) => { if (!p.roles.some((r) => (r.name || "").toLowerCase() === t.toLowerCase())) p.roles.push({ id: F.uuid(), name: t }); });
-    if (k === "rock") await save((p) => updWeek(p, new Date(), (w) => w.rocks.push({ id: F.uuid(), roleID: form.dataset.role, title: t, done: false, scheduled: false })));
+    if (k === "rock") await save((p) => updWeek(p, PW(), (w) => w.rocks.push({ id: F.uuid(), roleID: form.dataset.role, title: t, done: false, scheduled: false })));
     hDraw();
     H?.api.el.querySelector("#" + CSS.escape(id))?.focus();
   });
@@ -795,47 +797,55 @@
           <button type="button" class="btn icon org-trash" data-act="org-del-g" data-id="${g.id}" data-coll="${coll}" aria-label="${esc("Delete " + g.title)}">${icon("trash")}</button></div>
         <div class="flow g8 org-goal-meta">
           <label class="org-menu">${ui.tag(label)}<select data-change="org-g-link" data-id="${g.id}" data-coll="${coll}" aria-label="${esc(label)}">
-            <option value="" disabled ${cur ? "" : "selected"} hidden></option>
+            <option value="__unlink" ${cur ? "" : "selected"}>None</option>
             ${opts.length ? "" : `<option disabled>${mile ? "Add a long-range goal first" : "Add a value first"}</option>`}
             ${opts.map(([id, t]) => `<option value="${id}" ${id === cur ? "selected" : ""}>${esc(t)}</option>`).join("")}
-            ${cur ? '<option value="__unlink">Unlink</option>' : ""}</select></label>
-          <input id="org-gt-${g.id}" ${mile ? 'type="date"' : ""} class="input org-fb org-when" value="${esc(mile ? F.goalDate.toISO(g.target) : g.target || "")}" placeholder="${mile ? "By when" : "Target year"}" aria-label="${mile ? "By when" : "Target year"}" data-change="org-gf" data-path="${coll}.${g.id}.target" autocomplete="off"></div></div>`;
+</select></label>
+          <input id="org-gt-${g.id}" ${mile ? 'type="date"' : ""} class="input org-fb org-when" value="${esc(mile ? F.goalDate.toISO(g.target) : g.target || "")}" ${mile ? "" : 'inputmode="numeric" pattern="[0-9]{4}"'} placeholder="${mile ? "By when" : "Target year"}" aria-label="${mile ? "By when" : "Target year"}" data-change="org-gf" data-path="${coll}.${g.id}.target" autocomplete="off"></div></div>`;
     };
     return section("Long-range goals", (p.longGoals.length ? "" : '<p class="t15 muted">None yet. Add your first goal below.</p>')
         + p.longGoals.map((g) => row(g, "longGoals")).join("") + addField("org-add-goal", "Add a goal", "goal"),
         "One to five years out. Tap a goal to change its words; link it to the value it serves.")
       + section("Milestones", (p.midGoals.length ? "" : '<p class="t15 muted">None yet. Add a milestone below.</p>')
-        + p.midGoals.map((g) => row(g, "midGoals")).join("") + addField("org-add-mile", "Add a milestone", "mile"),
+        + F.groupMilestones(p, (g) => row(g, "midGoals"), (t) => `<div role="heading" aria-level="4">${ui.label2(t)}</div>`) + addField("org-add-mile", "Add a milestone", "mile"),
         "Steps this year, quarter or month toward a goal. Check one off when it's done.");
   }
-  F.onChange("org-gf", (el) => { const [coll, id, f] = el.dataset.path.split("."); const val = el.type === "date" ? F.goalDate.fromISO(el.value) : el.value; save((p) => { const x = p[coll].find((y) => y.id === id); if (x) x[f] = val; }); });
+  // Target year keeps digits as they are typed: maxlength counted refused letters too, so "20x2a8" became "202"
+  // (QA round 2 N8, same as the app)
+  document.addEventListener("input", (e) => { const el = e.target;
+    if (!(el instanceof HTMLInputElement) || !el.classList.contains("org-when") || el.type === "date") return;
+    const v = el.value.replace(/\D/g, "").slice(0, 4); if (v !== el.value) el.value = v; });
+  F.onChange("org-gf", (el) => { const [coll, id, f] = el.dataset.path.split(".");
+    if (f === "title" && !el.value.trim()) { el.value = data()[coll]?.find((y) => y.id === id)?.title || ""; return; }   // never blank (QA 12-12 #9)
+    const val = el.type === "date" ? F.goalDate.fromISO(el.value) : f === "target" ? (el.value = el.value.replace(/\D/g, "").slice(0, 4)) : el.value; save((p) => { const x = p[coll].find((y) => y.id === id); if (x) x[f] = val; }); });
   F.on("org-g-done", (el) => save((p) => { const x = p[el.dataset.coll].find((y) => y.id === el.dataset.id); if (x) x.done = !x.done; }).then(() => hDraw()));
-  F.on("org-del-g", (el) => {
+  F.on("org-del-g", async (el) => {
     const coll = el.dataset.coll;
+    if (!(await F.confirmDelete(data()[coll].find((x) => x.id === el.dataset.id)?.title))) return;
     return removeWithUndo(el, coll, el.dataset.id, (g) => (coll === "midGoals" ? `Deleted the milestone “${g.title}”` : `Deleted the goal “${g.title}”`));
   });
   F.onChange("org-g-link", (el) => save((p) => { const x = p[el.dataset.coll].find((y) => y.id === el.dataset.id); if (!x) return; const k = el.dataset.coll === "midGoals" ? "parentID" : "valueID"; if (el.value === "__unlink") delete x[k]; else x[k] = el.value; }).then(() => hDraw()));
   F.on("open-organizer", () => F.openOrganizer());
-  F.on("org-compass", async () => { await F.editCompass?.(new Date()); hDraw(); });
+  F.on("org-compass", async () => { await F.editCompass?.(ahead() ? PW() : new Date()); hDraw(); });
   F.on("org-today", () => { H?.api.close(); location.hash = "tasks"; });
   F.onChange("org-field", (el) => save((p) => { p[el.dataset.f] = el.value; }));
-  F.on("org-del-value", (el) => removeWithUndo(el, "values", el.dataset.id, (v) => `Deleted the value “${v.title}”`));
+  F.on("org-del-value", async (el) => (await F.confirmDelete(data().values.find((x) => x.id === el.dataset.id)?.title)) && removeWithUndo(el, "values", el.dataset.id, (v) => `Deleted the value “${v.title}”`));
   F.on("org-idea", (el) => save((p) => { p.values.push({ id: F.uuid(), title: el.dataset.v, detail: "" }); }));
 
   // ---------- Roles & Weekly Compass
   const SAW = ["Physical", "Social / Emotional", "Mental", "Spiritual"];
   function rolesModule() {
-    const p = data(), w = week(p);
+    const p = data(), pw = PW(), w = week(p, pw), nx = ahead();
     // this week's Compass sits on its own page now (the page is called Roles & Weekly Compass)
-    const compassCard = `<div class="v g8">${ui.label2("This week's Compass")}<button type="button" class="plain card actas press" data-act="org-compass" aria-description="Edit this week's Compass">
-        ${ui.compass(F.compassFor({ ...p, days: {} }, new Date()), { label: String(w.compass || "").trim() ? "Compass · this week" : w.suggestedCompass ? "Compass · suggested" : "Compass",
+    const compassCard = `<div class="v g8">${ui.label2(nx ? `Next week's Compass · week of ${D.md(pw)}` : "This week's Compass")}<button type="button" class="plain card actas press" data-act="org-compass" aria-description="Edit this week's Compass">
+        ${ui.compass(F.compassFor({ ...p, days: {} }, pw), { label: String(w.compass || "").trim() ? "Compass · this week" : String(p.actAs || "").trim() ? "Compass · standing" : w.suggestedCompass ? "Compass · suggested" : "Compass",
           placeholder: "Tap to write this week's Compass: who you're being across your roles." })}</button></div>`;
     return compassCard + section("Roles", (p.roles.length ? "" : '<p class="t15 muted">No roles yet. Add one, like Parent or Job seeker.</p>')
         + p.roles.map((r, i) => `<div class="h g8 org-role-row rc${i % 8}"><span class="role-dot" aria-hidden="true"></span><input id="org-role-${r.id}" class="input org-fb grow" type="text" value="${esc(r.name)}" placeholder="Role" aria-label="Role" data-change="org-role-name" data-id="${r.id}">
             <button type="button" class="btn icon org-trash" data-act="org-del-role" data-id="${r.id}" aria-label="${esc("Remove role " + r.name)}">${icon("trash")}</button></div>`).join("")
         + addField("org-add-role", "Add a role", "role"),
         "Four to seven is typical. Renaming a role keeps its tasks.")
-      + section("This week's Big Rocks", p.roles.map((role) => {
+      + section(nx ? "Next week's Big Rocks" : "This week's Big Rocks", p.roles.map((role) => {
           const rocks = w.rocks.filter((k) => k.roleID === role.id);
           return `<div class="v g4"><span>${ui.roleTag(role.name)}</span>
             ${rocks.map((k) => `<div class="h g8 org-rock">${`<button type="button" class="check ${k.done ? "on" : ""}" data-act="org-rock-done" data-id="${k.id}" aria-label="${esc((k.done ? "Done: " : "Mark done: ") + k.title)}"><i></i></button>`}
@@ -850,11 +860,11 @@
               ${k.scheduled ? ui.tag("Scheduled", "done") : ui.btn({ label: "Block time", kind: "small", act: "org-block-time", data: { id: k.id } })}</div>`).join("")}</div>` : "";
         })() + (p.roles.length ? "" : '<p class="t15 muted">Add a role first; each role gets its own Big Rocks.</p>'),
         "One or two per role. Block time for them first, before the week fills up.")
-      + section("Sharpen the saw", SAW.map((dim, i) => `<div class="v g4"><label class="t13 w6 muted" for="org-saw-${i}">${esc(dim)}</label>
-          <input id="org-saw-${i}" class="input org-fb" type="text" placeholder="This week's renewal" value="${esc(w.saw[dim] || "")}" data-change="org-saw" data-dim="${esc(dim)}"></div>`).join(""),
-        "One small renewal for each part of you this week.");
+      + section("Sharpen the saw · renew yourself", SAW.map((dim, i) => `<div class="v g4"><label class="t13 w6 muted" for="org-saw-${i}">${esc(dim)}</label>
+          <input id="org-saw-${i}" class="input org-fb" type="text" placeholder="${ahead() ? "Next week's renewal" : "This week's renewal"}" value="${esc(w.saw[dim] || "")}" data-change="org-saw" data-dim="${esc(dim)}"></div>`).join(""),
+        `Recharge: one small renewal for each part of you (physical, social, mental, spiritual) ${ahead() ? "next week" : "this week"}.`);
   }
-  F.onChange("org-role-name", (el) => save((p) => { const r = p.roles.find((x) => x.id === el.dataset.id); if (r) r.name = el.value; }));
+  F.onChange("org-role-name", (el) => !el.value.trim() ? (el.value = data().roles.find((x) => x.id === el.dataset.id)?.name || "") : save((p) => { const r = p.roles.find((x) => x.id === el.dataset.id); if (r) r.name = el.value; }));
   F.on("org-del-role", (el) => {
     // the role and its Big Rocks (every week) go at once; Undo puts both back in their places
     const id = el.dataset.id, rocks = {};
@@ -878,18 +888,19 @@
         { duration: reduce ? 150 : 220, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" }).finished.catch(() => {});
     }
     await save((p) => { p[coll] = p[coll].filter((x) => x.id !== id); also?.(p); });
+    F.pruneLinksLater();
     F.toast(say(item), { undo: async () => {
       await save((p) => { if (!p[coll].some((x) => x.id === id)) p[coll].splice(Math.min(idx, p[coll].length), 0, item); back?.(p); });
       F.toast("Put back");
     } });
   }
-  F.on("org-rock-done", (el) => save((p) => updWeek(p, new Date(), (w) => { const k = w.rocks.find((x) => x.id === el.dataset.id); if (k) k.done = !k.done; })));
-  F.onChange("org-saw", (el) => save((p) => updWeek(p, new Date(), (w) => { w.saw[el.dataset.dim] = el.value; })));
+  F.on("org-rock-done", (el) => save((p) => updWeek(p, PW(), (w) => { const k = w.rocks.find((x) => x.id === el.dataset.id); if (k) k.done = !k.done; })));
+  F.onChange("org-saw", (el) => save((p) => updWeek(p, PW(), (w) => { w.saw[el.dataset.dim] = el.value; })));
   F.on("org-block-time", (el) => {
-    const rock = week(data()).rocks.find((x) => x.id === el.dataset.id); if (!rock) return;
-    const onSaved = () => save((p) => updWeek(p, new Date(), (w) => { const k = w.rocks.find((x) => x.id === rock.id); if (k) k.scheduled = true; }));
-    if (F.openEventEdit) F.openEventEdit(null, { day: new Date(), title: `Big Rock · ${rock.title}`, onSaved });
-    else blockTimeSheet(`Big Rock · ${rock.title}`, onSaved);
+    const rock = week(data(), PW()).rocks.find((x) => x.id === el.dataset.id); if (!rock) return;
+    const onSaved = () => save((p) => updWeek(p, PW(), (w) => { const k = w.rocks.find((x) => x.id === rock.id); if (k) k.scheduled = true; }));
+    if (F.openEventEdit) F.openEventEdit(null, { day: ahead() ? PW() : new Date(), title: `Big Rock: ${rock.title}`, onSaved });
+    else blockTimeSheet(`Big Rock: ${rock.title}`, onSaved);
   });
   /** Fallback only when the Calendar screen's event editor isn't loaded: title, day, start, end → add_event. */
   function blockTimeSheet(title, onSaved) {
@@ -942,7 +953,7 @@
 
   // ---------- Task Engine (rules are the app's @AppStorage keys, written as prefs "1"/"0")
   const RULES = [["closeOutForwardRest", true, "Close-out: Done forwards anything unmarked to tomorrow"],
-    ["forwardKeepsLetter", false, "Forwarded tasks keep their A-B-C letter (Franklin says re-prioritize, so off by default)"],
+    ["forwardKeepsLetter", true, "Forwarded tasks keep their A-B-C letter (on by default; turn off to re-prioritize on the new day)"],
     ["quickDefaultC", false, "Quick tasks I say out loud (or add in one line here) get a C"],
     ["bufferWarn", true, "Warn me when a day is more than 85% booked"]];
   const rule = (k, def) => { const v = F.prefs()[k]; return v == null ? def : v === "1" || v === "true"; };

@@ -47,7 +47,7 @@
   const accColor = (a) => F.accountColor(a?.colorIndex);   // shared palette; shown only as the 8px account dot
 
   // ------------------------------------------------------------ header band (Glow spec): wordmark · streak · gradient big date · greeting · Act As
-  const hm = (m) => { m = Math.max(0, Math.round(m)); if (m < 60) return `${m}m`; return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`; };
+  const hm = (m) => { m = Math.max(0, Math.round(m)); if (m < 60) return `${m}m`; return m % 60 ? `${Math.floor(m / 60)}h\u00a0${m % 60}m` : `${m / 60}h`; };
   function actAsLine(now) {
     const p = F.planner(); if (!p) return "";
     return F.compassFor(p, now);
@@ -107,8 +107,9 @@
     const t = F.ritualKit?.a1();
     if (!t) {
       return `<section class="card p16 v g12 first sec-brief">${head}<div class="h g12"><span class="a1tile empty" aria-hidden="true">A1</span>
-        <p class="t-secondary grow">No A1 yet. Pick the one thing that matters most today.</p></div>
-          ${ui.actbar([ui.btn({ label: "Plan my day", icon: "arrow.right", kind: "small", cls: "tinted", act: "brief-go", data: { go: "day" } })])}</section>`;
+        <p class="t-secondary grow">${(() => { const d = F.todos().filter((x) => x.done && x.fc?.letter === "A").sort((a, b) => (a.fc.number ?? 99) - (b.fc.number ?? 99))[0];
+          return d ? esc(`A${d.fc.number ?? 1} done \u2713: ${d.title}. Pick the next thing that matters most today.`) : "No A1 yet. Pick the one thing that matters most today."; })()}</p></div>
+          ${ui.actbar([ui.btn({ label: "Open today's list", icon: "arrow.right", kind: "small", cls: "tinted", act: "brief-go", data: { go: "day" } })])}</section>`;
     }
     const code = "A" + (t.fc.number ?? 1);
     return `<section class="card p16 v g12 first sec-brief">${head}
@@ -141,15 +142,18 @@
   // ------------------------------------------------------------ Big Rocks (this week): done ÷ total, per-role bars only for 2+ rocks
   function bigRocksCard(now) {
     const p = F.planner();
-    const head = ui.cardHead("health", "Big Rocks this week", "", "mountain.2");
+    // Saturday rule (owner, same as the app): next week's rocks on the last day of a week, said so
+    const wk = D.planningWeek(now), ahead = !D.same(wk, D.weekStart(now));
+    const title = ahead ? "Next week's Big Rocks" : "Big Rocks this week";
+    const head = ui.cardHead("health", title, "", "mountain.2");
     if (!p || !(p.roles || []).length) {
       return `<section class="card p16 v g12 rockscard sec-health">${head}<p class="t-secondary">Set up your roles first; then pick one or two Big Rocks for each.</p>
         ${ui.actbar([ui.btn({ label: "Set up my planner", kind: "small", cls: "tinted", act: "brief-setup", data: { mode: "diagnostic" } })])}</section>`;
     }
-    const rocks = p.weeks?.[D.key(D.weekStart(now))]?.rocks || [];
+    const rocks = p.weeks?.[D.key(wk)]?.rocks || [];
     if (!rocks.length) {
-      return `<section class="card p16 v g12 rockscard sec-health">${head}<p class="t-secondary">No Big Rocks picked for this week yet. One or two per role, and block time for them first.</p>
-        ${ui.actbar([ui.btn({ label: "Pick this week's Big Rocks", icon: "plus", kind: "small", cls: "tinted", act: "brief-go", data: { go: "week" } })])}</section>`;
+      return `<section class="card p16 v g12 rockscard sec-health">${head}<p class="t-secondary">${ahead ? `No Big Rocks picked for next week (week of ${esc(wk.toLocaleDateString(undefined, { month: "short", day: "numeric" }))}) yet.` : "No Big Rocks picked for this week yet."} One or two per role, and block time for them first.</p>
+        ${ui.actbar([ui.btn({ label: ahead ? "Pick next week's Big Rocks" : "Pick this week's Big Rocks", icon: "plus", kind: "small", cls: "tinted", act: "brief-go", data: { go: "week" } })])}</section>`;
     }
     const done = rocks.filter((r) => r.done).length;
     const byRole = new Map();
@@ -160,15 +164,15 @@
       const right = list.length >= 2
         ? `<span class="rk-bar">${ui.pbar(n, list.length, `${name}: ${n} of ${list.length} done`, "sm", rc ? `linear-gradient(90deg, ${rc.fill}, ${rc.next})` : "")}</span><span class="t13 w6 ink2 num nowrap">${n}/${list.length}</span>`
         : (n ? `<span class="rk-ok" role="img" aria-label="Done">${F.icon("checkmark")}</span>` : `<span class="rk-open" role="img" aria-label="Not done yet"></span>`);
-      return `<div class="rk-row ${F.roleClass(name)}"><span class="role-dot"></span><span class="t13 w6 ink grow ell">${esc(name)}</span>${right}</div>`;
+      return `<div class="rk-row ${F.roleClass(name)}"><span class="role-dot"></span><span class="t13 ink2 grow"><span class="w6 ink">${esc(name)}</span> · ${esc(list.map((r) => r.title).join(", "))}</span>${right}</div>`;   // role AND its rocks (12-12)
     }).join("");
     // Edit in the header, like the app (Jose 11-19: "I do like the Edit in the app"); the body still opens the week
     const edit = ui.btn({ label: "Edit", kind: "link", act: "brief-go", data: { go: "week" }, cls: "t13", title: "Edit this week's Big Rocks" });
     return `<section class="card p16 v g12 rockscard sec-health">
-      ${ui.cardHead("health", "Big Rocks this week", edit, "mountain.2")}
-      <button type="button" class="plain v g12 press rk-body" data-act="brief-go" data-go="week" aria-label="${esc(`Big Rocks this week: ${done} of ${rocks.length} done. Open the week`)}">
+      ${ui.cardHead("health", title, edit, "mountain.2")}
+      <button type="button" class="plain v g12 press rk-body" data-act="brief-go" data-go="week" aria-label="${esc(`${title}: ${done} of ${rocks.length} done. Open the week`)}">
       <span class="h g8 base"><span class="t-stat">${done} of ${rocks.length}</span><span class="t15 w6 ink2">done</span></span>
-      ${ui.pbar(done, rocks.length, `${done} of ${rocks.length} Big Rocks done`)}
+      ${ui.pbar(done, rocks.length, `${done} of ${F.plural(rocks.length, "Big Rock")} done`)}
       <span class="v g4 rk-rows">${rows}</span>
       </button>
     </section>`;
@@ -194,7 +198,7 @@
       const load = F.capacity(D.start(now));
       const avail = Math.max(60, load.free + load.meetings);
       if (load.overloaded && (load.meetings + load.needed) > avail)
-        return { title: "Today is over full", detail: `About ${load.fits} of ${load.tasks.length} to-dos fit around your day. Move the rest now so today stays doable.`, button: "Lighten my day", go: "lighten" };
+        return { title: "Today is over full", detail: `About ${load.fits} of ${F.plural(load.tasks.length, "to-do")} fit around your day. Move the rest now so today stays doable.`, button: "Lighten my day", go: "lighten" };
       const d0 = D.start(now);
       const lateAs = F.todos().filter((t) => !t.done && t.fc?.letter === "A" && t.due && D.start(t.due) < d0).length;
       if (lateAs > 0)
@@ -273,12 +277,12 @@
     const circ = 2 * Math.PI * r1, over = pct > 100;
     return `<div class="loadring" style="width:${size}px;height:${size}px" aria-hidden="true">
       <svg viewBox="0 0 100 100">
-        <g class="spin-cw"><circle cx="50" cy="50" r="${r0}" fill="none" stroke="var(--faint)" stroke-opacity=".55" stroke-width="2.2" stroke-dasharray="0.8 5" stroke-linecap="round"/></g>
+        ${fraction > 0 ? `<g class="spin-cw"><circle cx="50" cy="50" r="${r0}" fill="none" stroke="var(--faint)" stroke-opacity=".55" stroke-width="2.2" stroke-dasharray="0.8 5" stroke-linecap="round"/></g>` : ""}
         <circle cx="50" cy="50" r="${r1}" fill="none" stroke="var(--soft)" stroke-width="8"/>
         ${fraction > 0 ? `<circle class="booked ${ringPlayed ? "" : "anim"}" cx="50" cy="50" r="${r1}" fill="none" stroke="${over ? "var(--danger)" : "url(#fg-ring)"}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${circ * fraction} ${circ}" transform="rotate(-90 50 50)" style="--circ:${circ}"/>` : ""}
-        <g class="spin-ccw"><circle cx="50" cy="50" r="${r2}" fill="none" stroke="var(--line)" stroke-width="${100 / size}" stroke-dasharray="15 5"/></g>
+        ${fraction > 0 ? `<g class="spin-ccw"><circle cx="50" cy="50" r="${r2}" fill="none" stroke="var(--line)" stroke-width="${100 / size}" stroke-dasharray="15 5"/></g>` : ""}
       </svg>
-      <div class="lr-text"><span class="pct" style="font-size:${size * 0.21}px">${pct}%</span><span class="bk" style="font-size:${Math.max(10, size * 0.1)}px">${esc(word.toLowerCase())}</span></div>
+      <div class="lr-text"><span class="pct" style="font-size:${size * 0.21}px">${pct}%</span><span class="bk" style="font-size:${Math.max(10, size * 0.1)}px">booked</span></div>
     </div>`;
   }
   function dayLoadCard(now, ringSize, b, ms) {
@@ -297,13 +301,14 @@
     const e = F.capacity(day);
     const meetings = cal ? e.meetings : 0, todo = rem ? e.needed : 0, avail = Math.max(60, e.free + meetings);
     const pct = Math.round((meetings + todo) / avail * 100), word = loadWord(pct), pctText = pct > 999 ? "999+" : String(pct);
-    const numbers = `${hm(meetings)} of meetings + about ${hm(todo)} for ${plural(e.tasks.length, "to-do")}, in ${hm(avail)} available`;
+    const nTodo = e.unblocked ?? e.tasks.length;      // no "+ about 0m for 0 to-dos" (usability round 3)
+    const numbers = `${hm(meetings)} of meetings${nTodo > 0 ? ` + about ${hm(todo)} for ${plural(nTodo, "to-do")}` : ""}, in ${hm(avail)} available`;
     const wordCls = word === "Overloaded" ? "c-danger" : word === "Busy" ? "c-attention" : "ink";
     return `<section class="card p16 v g12 dayload sec-friday" role="group" aria-label="${esc(`Day load: ${pct} percent, ${word}. ${numbers}.`)}">
       ${head}<div class="h g16">
       ${loadRing(Math.min(1, pct / 100), pctText, word, ringSize)}
-      <div class="v g4 grow"><p class="t-card-title ${wordCls}">${esc(word)} · ${pctText}%</p>
-        <p class="t13 ink2">${esc(numbers)}.</p>
+      <div class="v g4 grow"><p class="t-card-title ${wordCls}">${esc(word === "Open" ? "Open day" : word + " day")} · ${pctText}% booked</p>
+        <p class="t13 ink2">${esc(meetings + todo === 0 ? `Your day is open: ${hm(avail)} free` : numbers)}.</p>
         ${!cal ? `<p class="invite">Calendar access is off, so meetings aren't counted.</p>` : ""}${!rem ? `<p class="invite">Reminders access is off, so to-dos aren't counted.</p>` : ""}
         <p class="t-meta">${esc(summary)}</p></div></div>
     </section>`;
@@ -329,7 +334,7 @@
     const mins = Math.trunc((e.start - now) / 60000);
     if (mins <= 0) return "Happening now";
     if (mins < 60) return `in ${mins} min`;
-    if (days === 0) return `in ${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m`;
+    if (days === 0) return `in\u00a0${Math.floor(mins / 60)}h\u00a0${String(mins % 60).padStart(2, "0")}m`;
     return dayWord + " " + D.time(e.start);   // ScheduleViews.countdown: "Thursday 4:00 PM"
   }
   function nextUpCard(now) {

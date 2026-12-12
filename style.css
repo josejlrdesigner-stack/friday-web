@@ -575,7 +575,7 @@ dialog.alert .aa button.cancel { font-weight: 700; }
 dialog.sheet.pick { height: fit-content; max-height: calc(100dvh / var(--zoom, 1) - 24px); }
 dialog.sheet.pick .sheetbody { padding: 16px; flex: 0 1 auto; scrollbar-gutter: auto; }
 .pk-quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.pk-quick .btn { width: 100%; min-width: 0; }
+.pk-quick .btn { width: 100%; min-width: 0; white-space: normal; line-height: 1.2; padding: 6px 8px; text-align: center; }   /* wraps, never "Su…" (QA round 2 N12) */
 .pk-month { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .pk-head { display: flex; align-items: center; gap: 8px; }
 .pk-head h3 { flex: 1; margin: 0; font-size: 17px; font-weight: 700; color: var(--ink); }
@@ -590,3 +590,11 @@ dialog.sheet.pick .sheetbody { padding: 16px; flex: 0 1 auto; scrollbar-gutter: 
 .pk-day.on span { background: var(--action, #0063E5); color: #fff; font-weight: 700; box-shadow: none; }
 .pk-day:focus-visible span { outline: 2px solid var(--action, #0063E5); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .pk-day span { transition: none; } }
+
+/* link chips wrap instead of truncating (design M5, 12-12) */
+.linktag .tag { height: auto; min-height: 24px; white-space: normal; text-align: left; padding-top: 3px; padding-bottom: 3px; }
+
+/* the priority explanation waits behind one line (design re-check N1) */
+details.ffoot summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--ink2, #4A3B66); }
+/* toasts center on the content beside the sidebar, never across it (usability re-test E) */
+@media (min-width: 900px) { body > #toast { left: calc(50% + var(--sidebar) / 2); } }

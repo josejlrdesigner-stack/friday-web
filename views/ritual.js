@@ -89,7 +89,7 @@
         <p class="t-card-title wrap">${esc(nd.g.title)}</p>
         ${goalBars(nd)}
         ${nd.milestones.length ? `<ul class="rit-ms">${nd.milestones.map((m) => `<li class="${m.done ? "done" : ""}">${F.icon(m.done ? "checkmark" : "dot")}<span>${esc(m.title)}</span></li>`).join("")}</ul>
-          ${nd.dated ? "" : `<p class="t13 muted">${nd.milestones.filter((m) => m.done).length} of ${nd.milestones.length} milestones done</p>`}` : ""}
+          ${nd.dated ? "" : `<p class="t13 muted">${nd.milestones.filter((m) => m.done).length} of ${F.plural(nd.milestones.length, "milestone")} done</p>`}` : ""}
       </section>` : "";
     const a1Card = `<section class="rit-card sec-brief">
         ${ui.label2("First thing")}

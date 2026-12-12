@@ -22,7 +22,7 @@
   const T = {
     page: (() => { try { return localStorage.getItem("friday.plannerPage") || "day"; } catch { return "day"; } })(),
     day: D.start(new Date()),
-    week: D.weekStart(new Date()),
+    week: D.planningWeek(),      // on Saturday: the coming week (owner 12-12, same as the app)
     query: "",
     searching: false,      // search box opens from the 🔍 icon on the title row (same as the app, UAT D19)
     folded: new Set(),
@@ -111,6 +111,7 @@
   const updateDay = (d, f) => save((p) => { const k = D.key(d), x = normDay(p.days[k]); f(x); p.days[k] = x; });
   const updateWeek = (d, f) => save((p) => { const k = weekKey(d), w = normWeek(p.weeks[k]); f(w); p.weeks[k] = w; });
   const log = (text, d = new Date()) => updateDay(d, (x) => x.record.push({ id: F.uuid(), time: D.toRef(new Date()), text }));
+  const unlog = (text, d = new Date()) => updateDay(d, (x) => { const i = x.record.map((r) => r.text).lastIndexOf(text); if (i >= 0) x.record.splice(i, 1); });
 
   // ------------------------------------------------------------ DayCapacity (Capacity.swift)
   const OWN = new Set(["Deep work · A1 & Big Rocks (Quadrant II)", "Crisis buffer · leave open", "Batch & triage · messages and requests", "Low-energy window · C tasks"]);
@@ -179,18 +180,26 @@
     // the iPhone's split (v2); older snapshots: treat it all as one pool, the work side
     const workFree = typeof c?.workFree === "number" ? c.workFree : free, homeFree = typeof c?.homeFree === "number" ? c.homeFree : 0;
     const work = list.filter((t) => taskContext(t, weekend) === "work").sort(fcCmp), home = list.filter((t) => taskContext(t, weekend) === "home").sort(fcCmp);
-    const fit = (ts, ctx, capM, start) => { let used = start, n = 0; for (const t of ts) { const m = minutesFor(t.fc?.letter, ctx); if (used + m > capM) break; used += m; n++; } return [n, used]; };
+    // a to-do with its own timed block that day is already in the meetings: weigh it 0 (12-12, same as the app)
+    const norm = (x) => String(x || "").trim().replace(/^big rock\s*[:·]\s*/i, "").replace(/^[ABC]\d*\s*·\s*/, "").replace(/\s+/g, " ").toLowerCase();
+    const a0 = D.start(day), a1 = D.add(a0, 1);
+    const blockTitles = new Set(F.events().filter((e) => !e.allDay && e.start < a1 && e.end > a0 && e.end - e.start <= 12 * 3600000).map((e) => norm(e.title)));
+    const mins = (t, ctx) => (blockTitles.has(norm(t.title)) ? 0 : minutesFor(t.fc?.letter, ctx));
+    const fit = (ts, ctx, capM, start) => { let used = start, n = 0; for (const t of ts) { const m = mins(t, ctx); if (used + m > capM) break; used += m; n++; } return [n, used]; };
     const capW = Math.floor(workFree * 1.1), capH = Math.floor(homeFree * 1.1);
     const exW = weekend ? 0 : adding, exH = weekend ? adding : 0;
     let [wf, wu] = fit(work, "work", capW, exW);
     const [hf, hu] = fit(home, "home", capH + Math.floor(Math.max(0, capW - wu) / 2), exH);
     if (wf < work.length) [wf, wu] = fit(work, "work", capW + Math.floor(Math.max(0, capH - hu) / 2), exW);
-    const workNeeded = work.reduce((n, t) => n + minutesFor(t.fc?.letter, "work"), exW), homeNeeded = home.reduce((n, t) => n + minutesFor(t.fc?.letter, "home"), exH);
+    const workNeeded = work.reduce((n, t) => n + mins(t, "work"), exW), homeNeeded = home.reduce((n, t) => n + mins(t, "home"), exH);
+    const pendingFits = !adding || (weekend ? exH <= capH + Math.floor(capW / 2) : exW <= capW + Math.floor(capH / 2));
     const needed = workNeeded + homeNeeded, fits = Math.min(wf + hf, cap);
     const aCount = list.filter((t) => t.fc?.letter === "A").length;
     const aMinutes = list.filter((t) => t.fc?.letter === "A").reduce((n, t) => n + minutesFor("A", taskContext(t, weekend)), 0);
     const tot = workFree + homeFree;
-    return { tasks: list, needed, free: tot, fits, aCount, basis, pace, reasons, overloaded: list.length > fits, excess: Math.max(0, list.length - fits),
+    // a to-do with its own block is in the meetings already: not counted again as a to-do (re-test Bug 7)
+    const unblocked = list.filter((t) => !blockTitles.has(norm(t.title))).length;
+    return { tasks: list, unblocked, needed, free: tot, fits, aCount, pendingFits, basis, pace, reasons, overloaded: list.length > fits, excess: Math.max(0, list.length - fits),
       tooManyAs: aCount > 3 && aMinutes > tot * 0.6, room: Math.max(0, tot - needed),
       workCount: work.length, homeCount: home.length, workNeeded, homeNeeded, workFree, homeFree, workFits: wf, homeFits: hf, workOver: wf < work.length, homeOver: hf < home.length };
   }
@@ -203,8 +212,11 @@
   function roomiestDay(after) { let best = null; for (const x of nextDays(after)) if (!best || x[1] > best[1]) best = x; return best; }
   function headsUp(e, day, pending) {
     const total = e.tasks.length + (pending ? 1 : 0);
-    if (total <= e.fits) return null;
-    return `${dayName(day)} ${pending ? "would have" : "now has"} ${total} to-dos and about ${e.fits} realistically fit, so some may roll over.`;
+    const fits = e.fits + (pending && e.pendingFits ? 1 : 0);
+    if (total <= fits) return null;     // the new one counts when it fits (12-12)
+    // the banner's own "About N of M fit" wording, the new to-do counted on both sides (QA 12-12 #15)
+    const n = dayName(day), when = /^(today|tomorrow)$/i.test(n) ? n.toLowerCase() : "on " + n;
+    return `About ${fits} of ${total} fit ${when}${pending ? " with this one" : ""}, so some may roll over.`;
   }
 
   // ------------------------------------------------------------ popover menu (SwiftUI Menu)
@@ -262,6 +274,10 @@
     if (m.role) out.push(ui.roleTag(m.role));
     if (m.quadrant) out.push(ui.tag(`Q${m.quadrant} ${QSHORT[m.quadrant] || ""}`, QKIND[m.quadrant]));
     if (m.bigRock) out.push(ui.tag("Big Rock", "done"));
+    // its goal, and "Scheduled" once it has its own block that day (12-12, same as the app)
+    if (m.goal && (P()?.longGoals || []).some((g) => g.title === m.goal)) out.push(ui.tag("Goal: " + m.goal));   // never a deleted goal's name
+    if (!t.done && day) { const nt = (x) => String(x || "").trim().replace(/^[ABC]\d*\s*·\s*/, "").toLowerCase(), a0 = D.start(day), a1 = D.add(a0, 1);
+      if (F.events().some((e) => !e.allDay && e.start < a1 && e.end > a0 && nt(e.title) === nt(t.title))) out.push(ui.tag("Scheduled", "done")); }
     if (m.delegate) out.push(ui.tag(`D · ${m.delegate}`));
     const cp = checklistProgress(t); if (cp) out.push(ui.tag(`☑ ${cp[0]}/${cp[1]}`));
     if (t.repeats) out.push(ui.tag("Repeats"));
@@ -294,6 +310,7 @@
     if (!was) await F.celebrate(el || document.querySelector(`[data-act="tk-done"][data-id="${CSS.escape(t.id)}"]`), F.isBig(t));   // spring (+ ring for A1/Big Rock), then save
     await F.cmd(was ? "uncomplete_todo" : "complete_todo", { todoID: t.id }, (was ? "Not done: " : "Done: ") + t.title);
     if (!was) await log("✓ " + t.title, day);
+    else await unlog("✓ " + t.title, day);      // un-done: the ✓ leaves the record (12-12, same as the app)
   }
   async function setInProgress(t, day) {
     const x = { ...t.fc, inProgress: !t.fc.inProgress };
@@ -339,7 +356,7 @@
   }
   // 🗑 Trash (Jose 12-09): erased for good, no ✗ line on any page; ✗ Delete keeps the line as a record
   async function confirmTrash(t) {
-    const ok = await F.alert({ title: `Trash "${t.title}"?`, message: "Erased for good: gone from Apple Reminders and from every day's page.",
+    const ok = await F.alert({ title: `Trash "${t.title}"?`, message: "Trash erases it on all your devices.",
       buttons: [{ label: "Trash it", kind: "destructive", value: true }, { label: "Cancel", kind: "cancel" }] });
     if (!ok) return;
     await F.cmd("delete_todo", { todoID: t.id, trash: true }, "Trashed: " + t.title);
@@ -351,16 +368,33 @@
     await F.cmd("delete_todo", { todoID: t.id }, "Deleted: " + t.title);
     await log("✗ " + t.title, day);
   }
-  async function setLetter(t, l, gc) {
+  // A-B-C numbers on one page, like the app's Store.slots: a DONE task keeps its number (A1 ✓) and open ones never
+  // take it, so there are never two A1s and nothing moves that he didn't touch (usability round 3 N1)
+  const pageKey = (t) => (t.due ? D.key(max(D.start(t.due), today0())) : "");
+  const openGroup = (l, pk, except) => openTodos().filter((x) => x.fc?.letter === l && pageKey(x) === pk && x.id !== except).sort(fcCmp);
+  const slotsFor = (l, pk, n) => { const taken = new Set(doneToday().filter((x) => x.fc?.letter === l && pageKey(x) === pk).map((x) => x.fc.number));
+    const out = []; for (let k = 1; out.length < n; k++) if (!taken.has(k)) out.push(k); return out; };
+  const moveTarget = (t, step) => { const l = t.fc?.letter; if (!l || t.done) return null; const pk = pageKey(t), g = openGroup(l, pk);
+    const i = g.findIndex((x) => x.id === t.id); if (i < 0 || !g[i + step]) return null; return slotsFor(l, pk, g.length)[i + step]; };
+  async function moveBy(t, step) {
+    const l = t.fc.letter, pk = pageKey(t), g = openGroup(l, pk).map((x) => x.id), i = g.indexOf(t.id), to = moveTarget(t, step);
+    if (to == null) return;
+    [g[i], g[i + step]] = [g[i + step], g[i]];
+    await F.cmd("renumber", { ids: g, letter: l }, `Now ${l}${to}: ${t.title}`);
+  }
+  async function setLetter(t, l) {
     if ((t.fc.letter || null) === l) return;
-    const x = { ...t.fc, letter: l, number: l ? gc(l) + 1 : null };
+    const pk = pageKey(t), old = t.fc.letter;
+    // a new letter goes to the END of that group (A4 after A1 ✓, A2 ✓, A3); A3 stays A3
+    const x = { ...t.fc, letter: l, number: l ? slotsFor(l, pk, openGroup(l, pk, t.id).length + 1).pop() : null };
     await F.cmd("set_franklin", { todoID: t.id, meta: fullFC(x) }, (code(x) ? `Now ${code(x)}: ` : "No priority: ") + t.title);
+    if (old) { const rest = openGroup(old, pk, t.id).map((y) => y.id); if (rest.length) await F.cmd("renumber", { ids: rest, letter: old }); }   // its old group closes the gap
   }
   function forwardPicker(t, day) {
     // same pick-a-day pop-up as the app's Forward to
     F.pickDate({ title: "Forward to", confirm: "Forward", value: D.add(max(D.start(day), today0()), 1), onPick: (d) => forward(t, d, day) });
   }
-  function statusMenu(t, day) {
+  function statusMenu(t, day, gc) {
     const m = t.fc;
     const tomorrow = D.add(max(D.start(day), today0()), 1);
     const items = [
@@ -370,6 +404,15 @@
         { label: "Tomorrow", run: () => forward(t, tomorrow, day) },
         { label: "Pick a day…", run: () => forwardPicker(t, day) },
         { label: "Master list (no date)", run: () => forward(t, null, day) }] }] },
+      // Priority in the ••• menu too (usability re-test: only Edit could change it), same as the app
+      ...(gc ? [{ label: "Priority" + (code(m) ? `  ${code(m)}` : ""), icon: "list.number", sub: [{ items: [
+        { label: "A · Vital, must do today", icon: m.letter === "A" ? "checkmark" : undefined, run: () => setLetter(t, "A", gc) },
+        { label: "B · Important, should do", icon: m.letter === "B" ? "checkmark" : undefined, run: () => setLetter(t, "B", gc) },
+        { label: "C · Optional, nice to do", icon: m.letter === "C" ? "checkmark" : undefined, run: () => setLetter(t, "C", gc) },
+        { label: "No priority", icon: !m.letter ? "checkmark" : undefined, run: () => setLetter(t, null, gc) },
+        // only moves that exist (none for the only B), and a real swap, never a duplicate number
+        ...(m.letter && moveTarget(t, -1) != null ? [{ label: `Move up (${m.letter}${moveTarget(t, -1)})`, icon: "arrow.up", run: () => moveBy(t, -1) }] : []),
+        ...(m.letter && moveTarget(t, 1) != null ? [{ label: `Move down (${m.letter}${moveTarget(t, 1)})`, icon: "arrow.down", run: () => moveBy(t, 1) }] : [])] }] }] : []),
       { label: m.delegate ? `Delegated to ${m.delegate}` : "Delegate  D", icon: "person.fill.badge.plus", run: () => delegate(t, day) },
     ];
     if (m.delegate) items.push({ label: "Take it back", icon: "arrow.uturn.backward", run: () => F.cmd("set_franklin", { todoID: t.id, meta: fullFC({ ...m, delegate: null }) }, "Taken back: " + t.title) });
@@ -395,7 +438,7 @@
   }
   F.on("tk-done", (el) => { const r = T.rows.get(el.dataset.id); if (r) return complete(r.t, r.day, el); });
   F.on("tk-edit", (el) => { const r = T.rows.get(el.dataset.id); if (r) openTodoEdit(r.t); });
-  F.on("tk-more", (el) => { const r = T.rows.get(el.dataset.id); if (r) menu(el, statusMenu(r.t, r.day)); });
+  F.on("tk-more", (el) => { const r = T.rows.get(el.dataset.id); if (r) menu(el, statusMenu(r.t, r.day, r.gc)); });
   F.on("tk-prio", (el) => { const r = T.rows.get(el.dataset.id); if (r) menu(el, priorityMenu(r.t, r.gc)); });
   F.on("tk-sheet-primary", (el) => el.closest("dialog")?._api?.onPrimary?.());
 
@@ -427,7 +470,7 @@
     const today0 = D.start(new Date());
     const late = open.filter((t) => t.due && D.start(t.due) < today0).length;   // same rule as the tab badge (core.js)
     const top = `<div class="tk-top">
-      <div class="phc">${ui.header({ eyebrow: ui.label2(`${open.length} open` + (late ? ` · ${late} late` : "")), title: "Tasks", actions,
+      <div class="phc">${ui.header({ eyebrow: ui.label2(`${open.filter((t) => t.due && D.start(t.due) <= today0).length} open today` + (late ? ` · ${late} late` : "")), title: "Tasks", actions,
         tools: `<span class="ph-tools">${searchIc}${ui.btn({ kind: "icon", filled: true, icon: "target", act: "tk-organizer", aria: "Organizer", title: "Organizer: values, roles, time matrix, rules, focus time" })}${ui.btn({ kind: "icon", icon: "plus", cls: "primary-ic", act: "tk-new", aria: "New to-do", title: "New to-do" })}</span>` })}</div>
       ${s && s.access && s.access.reminders === false ? `<div class="card attention p16 h g16"><span class="h g8 t15 w5 c-attention">${icon("exclamationmark.triangle.fill", 'style="width:17px;height:17px;flex:none"')}Reminders access is off, so nothing can show here.</span></div>` : ""}
       ${T.searching || T.query ? `<label class="search">${icon("magnifyingglass")}<span class="sr">Search all to-dos</span><input id="tk-q" type="text" placeholder="Search all to-dos" value="${esc(T.query)}" data-input="tk-q" autocomplete="off" spellcheck="false" autocapitalize="none">${T.query ? `<button type="button" class="plain clearq" data-act="tk-clearq" aria-label="Clear search">${icon("xmark.circle.fill")}</button>` : ""}</label>` : ""}
@@ -458,7 +501,8 @@
 
   F.on("tk-organizer", () => F.openOrganizer?.());
   F.on("tk-editlists", () => openListsSheet());
-  F.on("tk-new", () => openTodoEdit(null, T.page === "day" ? { due: D.key(T.day) } : {}));
+  // the day shown on Day; Master = no date; every other tab = today (12-12: from Goals an A task landed on no day)
+  F.on("tk-new", () => openTodoEdit(null, T.page === "day" ? { due: D.key(T.day) } : T.page === "master" ? {} : { due: D.key(new Date()) }));
   F.on("tk-page", (el) => { setPage(el.dataset.value); F.render(); });
   F.onInput("tk-q", (el) => { T.query = el.value; F.render(); });
   F.on("tk-search", () => {
@@ -466,6 +510,18 @@
     F.render(); if (T.searching) document.getElementById("tk-q")?.focus();
   });
   F.on("tk-clearq", () => { T.query = ""; F.render(); document.getElementById("tk-q")?.focus(); });
+
+  // "Bring back" on a → line (12-12, same as the app): back to that page (today at the earliest) with the A/B/C it left with
+  const canBringBack = (m, day) => m.kind === "forward" && D.start(day) >= today0() && openTodos().some((t) => t.id === m.id);
+  F.on("tk-bringback", (el) => {
+    const m = F.dayMarks(D.start(new Date(el.dataset.day + "T00:00"))).find((x) => x.id === el.dataset.id); if (!m) return;
+    const target = new Date(Math.max(D.start(new Date(el.dataset.day + "T00:00")), today0()));
+    const l = m.code && "ABC".includes(m.code[0]) ? m.code[0] : null;
+    F.cmd("update_todo", { todoID: m.id, due: D.key(target), fc: l ? { letter: l, number: parseInt(m.code.slice(1), 10) || 1 } : {} }, "Brought back: " + m.title);
+    // the page no longer forwards it: its → mark goes too (usability re-test B), same as the app
+    const keys = [el.dataset.day, D.key(target)];
+    save((p) => { for (const k of keys) { const x = p.days[k]; if (x?.marks) x.marks = x.marks.filter((mk) => !(mk.id === m.id && mk.kind === "forward")); } });
+  });
 
   // ------------------------------------------------------------ search
   function searchResults() {
@@ -498,7 +554,7 @@
       ${overloadBanner(day)}
       <div class="tk-pair">
       <button type="button" class="plain card actas press" data-act="tk-actas" aria-description="Edit your Compass">
-        ${ui.compass(a, { label: pday(p, day).actAs != null ? `Compass · ${today ? "today" : dayWord(day)}` : F.compassSuggested(p, day) ? "Compass · this week · suggested" : "Compass · this week",
+        ${ui.compass(a, { label: pday(p, day).actAs != null ? `Compass · ${today ? "today" : dayWord(day)}` : F.compassSuggested(p, day) ? "Compass · this week · suggested" : !String(pweek(p, day).compass || "").trim() && String(p.actAs || "").trim() ? "Compass · standing" : "Compass · this week",
                           placeholder: "Tap to write this week's Compass: one sentence about how you'll show up." })}</button>
       ${aMeter(list, day)}</div>
       ${canClose ? ui.actbar([ui.btn({ label: "Close out", icon: "checklist.checked", act: "tk-closeout" })]) : ""}
@@ -514,10 +570,10 @@
       const gc = (l) => list.filter((t) => t.fc?.letter === l).length;
       return sec(`${ui.label2(name, color)}<span class="sp"></span><span class="t12 w6 muted">${g.length + gone.length}</span>`,
         g.map((t) => franklinRow(t, day, gc, { drag: letter ? "day-" + letter : null })).join("")
-        + gone.map((m) => `<div class="tk-row">${ui.markRow(m)}</div>`).join(""));
+        + gone.map((m) => `<div class="tk-row">${ui.markRow(m)}${canBringBack(m, day) ? ui.btn({ label: "Bring back", icon: "arrow.uturn.backward", kind: "small", act: "tk-bringback", data: { id: m.id, day: D.key(day) } }) : ""}</div>`).join(""));
     }).join("");
     const markSec = "";
-    const empty = list.length || marks.length ? "" : sec("", `<div class="tk-row v g12 top pad"><p class="t-secondary">${esc(today ? "Nothing on today's list yet. Add the first thing you want to get done." : `Nothing scheduled for ${dayWord(day)} yet.`)}</p>
+    const empty = list.length || marks.length ? `<div class="tk-row">${ui.btn({ label: "Add a to-do", icon: "plus", kind: "small", cls: "tinted", act: "tk-new" })}</div>` : sec("", `<div class="tk-row v g12 top pad"><p class="t-secondary">${esc(today ? "Nothing on today's list yet. Add the first thing you want to get done." : `Nothing scheduled for ${dayWord(day)} yet.`)}</p>
       ${ui.actbar([ui.btn({ label: "Add a to-do", icon: "plus", kind: "small", cls: "tinted", act: "tk-new" })])}</div>`);
     // wide (≥1100): 12-column split — the day's list (7) | Big Rocks, schedule, record (5). Narrow: one column, Big Rocks first.
     return `<div class="tk-list tk-split"><div class="tk-main">${head}${groups}${markSec}${empty}</div><div class="tk-side">${bigRocks(p, day)}${schedule(day)}${record(p, day)}</div></div>`;
@@ -528,12 +584,19 @@
   F.on("tk-actas", () => editCompass(T.day));
   F.editCompass = (d) => editCompass(d || new Date());      // the Organizer's Roles & Weekly Compass page uses it too
   async function editCompass(day) {
-    const sug = pweek(P(), day).suggestedCompass || "";
-    const weekLabel = (t) => (t.trim() ? "Save for this week" : "Use Friday's suggestion");
+    // the week "Save for … week" writes: on Saturday (today) the coming week (owner 12-12), else the day's own week
+    const target = isToday(day) ? D.planningWeek() : D.weekStart(day), ahead = !D.same(target, D.weekStart(day));
+    const sug = pweek(P(), target).suggestedCompass || "";
+    // named against TODAY's week (usability round 3): the week of Dec 13, edited on Sat Dec 12, is "next week"
+    const now0 = D.weekStart(new Date()), rel = D.same(target, now0) ? "this week" : D.same(target, D.weekStart(D.add(now0, 7))) ? "next week" : null;
+    const weekLabel = (t) => (t.trim() ? `Save for ${rel || "week of " + target.toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "Use Friday's suggestion");
     const start = actAs(P(), day);
-    const pending = F.alert({ title: "Compass", message: "Your north star for the week, from your roles: who you're being, in the present tense." + (sug ? ` Friday's suggestion: \u201C${sug}\u201D` : ""),
-      input: { placeholder: "I act as…", value: start },
-      buttons: [{ label: weekLabel(start), value: "week" }, { label: `Just for ${isToday(day) ? "today" : D.wd(day)}`, value: "day" }, { label: "Cancel", kind: "cancel" }] });
+    // the suggestion is the empty box's hint, once; each button says what it saves, by date (design re-check NEW-M4)
+    const md = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const only = isToday(day) ? "Only today" : `Only ${day.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}`;
+    const pending = F.alert({ title: "Compass", message: `Who you want to be ${rel || "that week"}, in the present tense. ${weekLabel(start)}: your Compass for the week of ${md(target)}. ${only}: just that day's page.`,
+      input: { placeholder: sug || "I act as…", value: start },
+      buttons: [{ label: weekLabel(start), value: "week" }, { label: only, value: "day" }, { label: "Cancel", kind: "cancel" }] });
     // the app's main button reads "Use Friday's suggestion" while the line is empty, "Save for this week" once he types
     const dlg = [...document.querySelectorAll("dialog.alert")].pop(), ta = dlg?.querySelector("textarea"), wb = dlg?.querySelector('[data-i="0"]');
     if (ta && wb) ta.addEventListener("input", () => { wb.textContent = weekLabel(ta.value); });
@@ -541,8 +604,8 @@
     if (!r) return;
     const text = String(r.text || "").trim();
     if (r.value === "day") { if (text) await updateDay(day, (x) => { x.actAs = text; }); }
-    else await save((p) => { const w = normWeek(p.weeks[weekKey(day)]); if (text && text !== sug) w.compass = text; else delete w.compass; p.weeks[weekKey(day)] = w;
-      const k = D.key(day), x = normDay(p.days[k]); delete x.actAs; p.days[k] = x; });
+    else await save((p) => { const w = normWeek(p.weeks[weekKey(target)]); if (text && text !== sug) w.compass = text; else delete w.compass; p.weeks[weekKey(target)] = w;
+      const k = D.key(day), x = normDay(p.days[k]); if (ahead && text) x.actAs = text; else delete x.actAs; p.days[k] = x; });
   }
 
   /** "Did I do my A's?" = A's done ÷ A's planned (spec "Charts and graphs"). No A's → a short invitation instead of a chart. */
@@ -563,6 +626,10 @@
     return { total: list.length, done: list.filter((t) => t.done).length };
   }
   function bigRocks(p, day) {
+    // Saturday rule (owner, same as the app): today shows NEXT week's rocks on the last day of a week, and says so
+    const wk = isToday(day) ? D.planningWeek() : D.weekStart(day), ahead = !D.same(wk, D.weekStart(day));
+    const wkName = "week of " + wk.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    day = wk;
     const w = pweek(p, day);
     const n = w.rocks.filter((r) => r.scheduled || r.done).length;
     const count = w.rocks.length ? `<span class="t12 ${n === w.rocks.length ? "c-done" : "ink2"} nowrap">${n} of ${w.rocks.length} in the calendar</span>` : "";
@@ -570,12 +637,12 @@
     const body = w.rocks.length
       ? `<div class="tk-meter sec-health"><span class="chart-l"><span class="big">${rd} of ${w.rocks.length}</span><span class="t13 w6 ink2">done</span></span>${ui.pbar(rd, w.rocks.length, `${rd} of ${w.rocks.length} Big Rocks done this week`)}</div>` + w.rocks.map((r) => `<div class="tk-row rock">${ui.check(r.done, "tk-rock-done", { id: r.id, wk: weekKey(day) }, r.title)}
           <div class="v g4 grow"><span class="t15 ${r.done ? "muted strike" : "ink"}">${esc(r.title)}</span>${roleName(p, r.roleID) ? `<span>${ui.roleTag(roleName(p, r.roleID))}</span>` : '<span class="t13 muted">No role</span>'}</div>
-          ${r.scheduled ? ui.tag("Scheduled", "done") : r.done ? "" : small("Block time", "tk-rock-block", { id: r.id, wk: weekKey(day) })}</div>`).join("")
-      : `<div class="tk-row v g12 top pad"><p class="t-secondary">No Big Rocks yet this week. They're the one or two important things per role that you schedule first.</p>
-          ${ui.actbar([ui.btn({ label: "Set this week's Big Rocks", icon: "mountain.2", kind: "small", cls: "tinted", act: "tk-goweek" })])}</div>`;
-    return sec(`${ui.label2("Big Rocks this week")}<span class="sp"></span>${count}`, body, { cls: "tk-rocks" });
+          ${r.scheduled ? `<button type="button" class="plain linktag" data-act="tk-rock-ev" data-id="${esc(r.id)}" data-wk="${esc(weekKey(day))}" aria-label="${esc("Scheduled. Open the calendar block for " + r.title)}">${ui.tag("Scheduled", "done")}</button>` : r.done ? "" : small("Block time", "tk-rock-block", { id: r.id, wk: weekKey(day) })}</div>`).join("")
+      : `<div class="tk-row v g12 top pad"><p class="t-secondary">${ahead ? `No Big Rocks yet for next week (${esc(wkName)}).` : "No Big Rocks yet this week."} They're the one or two important things per role that you schedule first.</p>
+          ${ui.actbar([ui.btn({ label: ahead ? "Set next week's Big Rocks" : "Set this week's Big Rocks", icon: "mountain.2", kind: "small", cls: "tinted", act: "tk-goweek", data: { wk: D.key(wk) } })])}</div>`;
+    return sec(`${ui.label2(ahead ? "Next week's Big Rocks" : "Big Rocks this week")}<span class="sp"></span>${count}`, body, { cls: "tk-rocks" });
   }
-  F.on("tk-goweek", () => { T.week = D.weekStart(T.day); setPage("week"); F.render(); });
+  F.on("tk-goweek", (el) => { T.week = el?.dataset?.wk ? D.weekStart(new Date(el.dataset.wk + "T00:00")) : D.weekStart(T.day); setPage("week"); F.render(); });
   F.on("tk-rock-done", (el) => updateWeek(D.parse(el.dataset.wk), (w) => { const r = w.rocks.find((x) => x.id === el.dataset.id); if (r) r.done = !r.done; }));
   F.on("tk-rock-block", (el) => {
     const wk = D.parse(el.dataset.wk), r = pweek(P(), wk).rocks.find((x) => x.id === el.dataset.id); if (!r) return;
@@ -606,9 +673,11 @@
     let mins = 0, cur = null;
     for (const s of spans) { if (cur && s[0] <= cur[1]) cur[1] = max(cur[1], s[1]); else { if (cur) mins += (cur[1] - cur[0]) / 60000; cur = [...s]; } }
     if (cur) mins += (cur[1] - cur[0]) / 60000;
-    const pct = Math.round(mins / 600 * 100);
+    // the Brief's Day load number for today and later (one calculation, design M10); past days keep the plain calendar share
+    const ce = D.start(day) >= today0() && F.capacity ? F.capacity(day) : null;
+    const pct = ce ? Math.round((ce.meetings + ce.needed) / Math.max(60, ce.free + ce.meetings) * 100) : Math.round(mins / 600 * 100);
     const warn = pct >= 85 && F.rule("bufferWarn", true);   // DayCapacity.bookedWarning: the Task Engine rule can turn it off
-    const head = `${ui.label2("Schedule")}<span class="sp"></span><span class="t12 w5 ${warn ? "c-warm" : "ink2"}">${warn ? `${pct}% booked · leave 15–20% open` : `${pct}% booked · ${Math.max(0, 100 - pct)}% margin`}</span>`;
+    const head = `${ui.label2("Schedule")}<span class="sp"></span><span class="t12 w5 ${warn ? "c-warm" : "ink2"}">${warn ? `${pct}% booked · leave 15–20% open` : `${pct}% booked`}</span>`;
     const rows = evs.map((e) => `<div class="tk-row">${e.allDay
       ? `<button type="button" class="plain tk-allday evtint press" data-act="tk-event" data-id="${esc(e.id)}" style="--evc:${rgba(e.color, 1)};--evt:${rgba(e.color, 0.18)}"><span class="t13 ink2">All day</span><span class="t15 w6 ink">${esc(e.title)}</span></button>`
       : eventRow(e, now)}</div>`).join("");
@@ -623,12 +692,15 @@
     const rows = entries.map((r, i) => `<div class="tk-row top rec"><span class="t13 muted rectime">${esc(D.time(D.fromRef(r.time)))}</span><span class="t15 ink grow wrap">${esc(r.text)}</span>
       <button type="button" class="btn icon rdel" data-act="tk-rec-del" data-i="${i}" aria-label="Delete this entry">${icon("trash")}</button></div>`).join("");
     const today = isToday(day);
-    return sec(ui.label2("Daily record of events"), rows + (!entries.length && !today ? textRow(`Nothing was logged on ${dayWord(day)}.`) : "")
-      + (today ? addRow("record:" + D.key(day), "Log a call, decision or commitment", "tk-record") : ""),
-      { foot: today ? "" : "The record is what happened each day. Add to it on today's page." });
+    return sec(ui.label2("Daily record of events"), rows + (!entries.length && !today ? textRow(D.start(day) > today0() ? "Nothing logged yet." : `Nothing was logged on ${dayWord(day)}.`) : "")
+      + (today ? addRow("record:" + D.key(day), "Log a call or decision", "tk-record") : ""),
+      { foot: today ? "A short log of today's calls, decisions and commitments." : "The record is what happened each day. Add to it on today's page." });
   }
   F.onSubmit("tk-record", async () => { const t = takeDraft("record:" + D.key(T.day)); if (t) await log(t, T.day); });
-  F.on("tk-rec-del", (el) => updateDay(T.day, (x) => { x.record.splice(+el.dataset.i, 1); }));
+  // a "✗ task" line takes that page's hidden delete mark for it too (QA round 2, same as the app)
+  F.on("tk-rec-del", (el) => updateDay(T.day, (x) => { const [r] = x.record.splice(+el.dataset.i, 1);
+    const t = r && String(r.text || "").startsWith("✗ ") ? String(r.text).slice(2) : null;
+    if (t != null && x.marks) x.marks = x.marks.filter((m) => !(m.kind === "delete" && m.title === t)); }));
 
   // ------------------------------------------------------------ OverloadBanner + MoveTasksSheet
   function nudgeHidden() { try { return Date.now() / 1000 <= +(localStorage.getItem("friday.capacityNudgeHiddenUntil") || 0); } catch { return false; } }
@@ -771,7 +843,7 @@
     const row = (t) => franklinRow(t, t.due ? D.start(t.due) : today0(), gc,
       { trailing: !t.due || !isToday(t.due) ? ui.btn({ label: "Put on today", kind: "small", act: "tk-totoday", data: { id: t.id }, aria: `Put ${t.title} on today's list` }) : "" });
     return `<div class="tk-list tk-cols">
-      ${sec(ui.label2("Master task list · no date yet"), undated.map(row).join("") || textRow("Nothing waiting without a date."), { foot: "Pull items onto a day when you plan. Forwarded items land here when you choose \"Master list\"." })}
+      ${sec(ui.label2("Master task list · no\u00a0date\u00a0yet"), undated.map(row).join("") || textRow("Nothing waiting without a date."), { foot: "Pull items onto a day when you plan. Forwarded items land here when you choose \"Master list\"." })}
       ${sec(ui.label2("Coming up"), later.map(row).join("") || textRow("Nothing scheduled after today."))}</div>`;
   }
   F.on("tk-totoday", (el) => F.cmd("forward_todos", { ids: [el.dataset.id], due: D.key(today0()), keepLetter: true }));
@@ -808,9 +880,10 @@
     const head = `<div class="tk-clear v g8">
       <div class="h g8 datenav">${navBtn(-1, "tk-week", "Previous week")}<span class="t17 w6 ink grow center">${esc("Week of " + D.md(wk))}</span>${navBtn(1, "tk-week", "Next week")}
         ${thisWeek ? "" : small("This week", "tk-week", { dir: 0 })}</div>
+      ${D.same(wk, D.planningWeek()) && !D.same(wk, D.weekStart(new Date())) ? '<p class="t13 muted">Planning next week: this week ends today. Your Compass and Big Rocks here start tomorrow.</p>' : ""}
       ${ui.actbar([ui.btn({ label: "Edit roles", icon: "person.2", act: "tk-roles" })])}
       <button type="button" class="plain card actas press" data-act="tk-wk-compass" aria-description="Edit this week's Compass">
-        ${ui.compass(F.compassFor({ ...p, days: {} }, wk), { label: String(w.compass || "").trim() ? "Compass · this week" : w.suggestedCompass ? "Compass · suggested" : "Compass",
+        ${ui.compass(F.compassFor({ ...p, days: {} }, wk), { label: String(w.compass || "").trim() ? "Compass · this week" : String(p.actAs || "").trim() ? "Compass · standing" : w.suggestedCompass ? "Compass · suggested" : "Compass",
                           placeholder: "Tap to write this week's Compass: who you're being across your roles." })}</button>
       ${(() => { const rd = w.rocks.filter((r) => r.done).length, a = weekAs(wk);
         return `<div class="tk-card tk-meters two sec-health">${meter("Big Rocks", rd, w.rocks.length, "No Big Rocks this week yet. Add one or two per role below.", `${rd} of ${w.rocks.length} Big Rocks done this week`)}
@@ -819,12 +892,12 @@
       const rocks = w.rocks.filter((r) => r.roleID === role.id);
       const rows = rocks.map((r) => `<div class="tk-row rock">${ui.check(r.done, "tk-rock-done", { id: r.id, wk: weekKey(wk) }, r.title)}
         <span class="t15 grow ${r.done ? "muted strike" : "ink"}">${esc(r.title)}</span>
-        ${r.scheduled ? ui.tag("Scheduled", "done") : r.done ? "" : small("Block time", "tk-rock-block", { id: r.id, wk: weekKey(wk) })}
+        ${r.scheduled ? `<button type="button" class="plain linktag" data-act="tk-rock-ev" data-id="${esc(r.id)}" data-wk="${esc(weekKey(wk))}" aria-label="${esc("Scheduled. Open the calendar block for " + r.title)}">${ui.tag("Scheduled", "done")}</button>` : r.done ? "" : small("Block time", "tk-rock-block", { id: r.id, wk: weekKey(wk) })}
         <button type="button" class="btn icon rdel" data-act="tk-rock-del" data-id="${esc(r.id)}" aria-label="${esc("Remove " + r.title)}">${icon("trash")}</button></div>`).join("");
       const add = rocks.length >= 2 ? `<div class="tk-row"><p class="t13 muted">Two Big Rocks is the most for one role, so each gets real time. Finish or remove one to add another.</p></div>`
         : addRow("rock:" + role.id, `Big Rock for ${role.name}`, "tk-rockadd", { role: role.id });
       const rn = rocks.filter((r) => r.done).length, rc = F.roleColor(role.name);
-      const mini = rocks.length >= 2 ? `<span class="sp"></span><span class="rk-mini">${ui.pbar(rn, rocks.length, `${role.name}: ${rn} of ${rocks.length} Big Rocks done`, "sm", rc ? `linear-gradient(90deg, ${rc.fill}, ${rc.next})` : "")}<span class="t12 w7 ink2 num">${rn}/${rocks.length}</span></span>` : "";
+      const mini = rocks.length >= 2 ? `<span class="sp"></span><span class="rk-mini">${ui.pbar(rn, rocks.length, `${role.name}: ${rn} of ${F.plural(rocks.length, "Big Rock")} done`, "sm", rc ? `linear-gradient(90deg, ${rc.fill}, ${rc.next})` : "")}<span class="t12 w7 ink2 num">${rn}/${rocks.length}</span></span>` : "";
       return sec(`<span class="h g8 ${F.roleClass(role.name)}"><span class="role-dot"></span>${ui.label2(role.name, "role-l")}</span>${mini}`, rows + add);
     }).join("");
     // Big Rocks whose role was removed (or never had one) still show, so nothing disappears
@@ -834,20 +907,35 @@
         <button type="button" class="btn icon rdel" data-act="tk-rock-del" data-id="${esc(r.id)}" aria-label="${esc("Remove " + r.title)}">${icon("trash")}</button></div>`).join(""),
       { foot: "These have no role. Delete them with the … button, or add a role and plan them again." }) : "";
     const saw = sec(ui.label2("Sharpen the saw · renew yourself", "lwrap"), SAW.map((dim) => `<div class="tk-row rock">${ui.check(!!w.sawDone[dim], "tk-saw-done", { dim }, dim)}
-        <label class="v g2 grow"><span class="t13 w6 muted">${esc(dim)}</span><input id="tk-saw-${esc(dim.replace(/\W+/g, ""))}" class="bare t15" placeholder="This week's renewal" value="${esc(w.saw[dim] || "")}" data-change="tk-saw" data-dim="${esc(dim)}" autocomplete="off"></label></div>`).join(""),
+        <label class="v g2 grow"><span class="t13 w6 muted">${esc(dim)}</span><input id="tk-saw-${esc(dim.replace(/\W+/g, ""))}" class="bare t15" placeholder="${D.weekStart(wk) > D.weekStart(new Date()) ? "Next week's renewal" : "This week's renewal"}" value="${esc(w.saw[dim] || "")}" data-change="tk-saw" data-dim="${esc(dim)}" autocomplete="off"></label></div>`).join(""),
       { foot: "One small thing this week for each part of you: body, mind, heart and spirit." });
     return `<div class="tk-list tk-cols">${head}${roles}${unassigned}${saw}</div>`;
   }
   F.on("tk-week", (el) => { const d = +el.dataset.dir; T.week = d === 0 ? D.weekStart(new Date()) : D.add(T.week, 7 * d); F.render(); });
   F.on("tk-roles", () => openRolesSheet());
   // deleting the weekly self-renewal keystone marks the week like the apps do, so no app puts it back (Jose 11-20)
-  F.on("tk-rock-del", (el) => save((p) => {
-    const k = weekKey(T.week), w = normWeek(p.weeks[k]);
-    const gone = w.rocks.find((r) => r.id === el.dataset.id);
-    w.rocks = w.rocks.filter((r) => r.id !== el.dataset.id);
-    if (gone && p.profile?.keystone && gone.title === p.profile.keystone) w.keystoneDismissed = true;
-    p.weeks[k] = w;
-  }));
+  // asks first, offers to remove its calendar block, and Undo puts the rock back (QA 12-12, same as the apps)
+  F.on("tk-rock-del", async (el) => {
+    const k = weekKey(T.week), w0 = normWeek(P().weeks?.[k]), i = w0.rocks.findIndex((r) => r.id === el.dataset.id), rock = w0.rocks[i];
+    if (!rock) return;
+    const blocks = F.rockEvents(rock.title, T.week);
+    const v = await F.alert({ title: `Delete the Big Rock \u201C${rock.title}\u201D?`, message: "You can undo right after.",
+      buttons: blocks.length ? [{ label: "Delete it and its calendar block", kind: "destructive", value: "both" }, { label: "Delete it, keep the calendar block", value: "rock" }, { label: "Cancel", kind: "cancel" }]
+        : [{ label: "Delete Big Rock", kind: "destructive", value: "rock" }, { label: "Cancel", kind: "cancel" }] });
+    if (!v) return;
+    const wasDismissed = w0.keystoneDismissed;
+    await save((p) => {
+      const w = normWeek(p.weeks[k]);
+      w.rocks = w.rocks.filter((r) => r.id !== rock.id);
+      if (p.profile?.keystone && rock.title === p.profile.keystone) w.keystoneDismissed = true;
+      p.weeks[k] = w;
+    });
+    if (v === "both") for (const e of blocks) await F.cmd("delete_event", { itemID: e.itemID, occurrenceStart: Math.round(e.start.getTime() / 1000), allFuture: false }, null).catch(() => {});
+    F.toast(`Removed Big Rock: ${rock.title}` + (v === "both" ? " and its calendar block" : ""), { undo: async () => {
+      await save((p) => { const w = normWeek(p.weeks[k]); if (!w.rocks.some((r) => r.id === rock.id)) w.rocks.splice(Math.min(i, w.rocks.length), 0, rock); w.keystoneDismissed = wasDismissed; p.weeks[k] = w; });
+      if (v === "both") for (const e of blocks) await F.cmd("add_event", { title: e.title, start: Math.round(e.start.getTime() / 1000), end: Math.round(e.end.getTime() / 1000), allDay: false, calendar: e.calendar }, null).catch(() => {});
+    } });
+  });
   F.on("tk-saw-done", (el) => updateWeek(T.week, (w) => { w.sawDone[el.dataset.dim] = !w.sawDone[el.dataset.dim]; }));
   F.onChange("tk-saw", (el) => updateWeek(T.week, (w) => { w.saw[el.dataset.dim] = el.value; }).catch((e) => F.toast(F.friendly(e.message))));
   F.onSubmit("tk-rockadd", async (f, form) => {
@@ -865,9 +953,9 @@
     const values = p.values.map((v) => `<div class="tk-row top"><div class="v g4 grow">${fld(`values.${v.id}.title`, v.title, "Value", "t15 w6", 1)}${fld(`values.${v.id}.detail`, v.detail || "", "What it means to you", "t15 ink2", 1)}</div>${del("values", v.id, v.title)}</div>`).join("");
     const longs = p.longGoals.map((g) => `<div class="tk-row top"><div class="v g8 grow">${fld(`longGoals.${g.id}.title`, g.title, "Goal", "t15 w6", 1)}
         <div class="h g8"><button type="button" class="plain linktag" data-act="tk-linkval" data-id="${esc(g.id)}">${ui.tag(valueName(p, g.valueID) ? "Serves: " + valueName(p, g.valueID) : "Link to a value")}</button>${fld(`longGoals.${g.id}.target`, g.target || "", "Target year", "t13 tk-when")}</div></div>${del("longGoals", g.id, g.title)}</div>`).join("");
-    const mids = p.midGoals.map((g) => { const parent = p.longGoals.find((x) => x.id === g.parentID);
+    const mids = F.groupMilestones(p, (g) => { const parent = p.longGoals.find((x) => x.id === g.parentID);
       return `<div class="tk-row top">${ui.check(!!g.done, "tk-mid-done", { id: g.id }, g.title)}<div class="v g8 grow">${fld(`midGoals.${g.id}.title`, g.title, "Milestone", "t15 w6", 1)}
-        <div class="h g8"><button type="button" class="plain linktag" data-act="tk-linkgoal" data-id="${esc(g.id)}">${ui.tag(parent ? "Toward: " + parent.title : "Link to a goal")}</button><input id="tk-pf-mt${esc(g.id.replace(/\W+/g, ""))}" type="date" class="input org-fb t13 tk-when" value="${esc(F.goalDate.toISO(g.target))}" aria-label="By when" title="By when" data-change="tk-pf" data-path="midGoals.${esc(g.id)}.target"></div></div>${del("midGoals", g.id, g.title)}</div>`; }).join("");
+        <div class="h g8"><button type="button" class="plain linktag" data-act="tk-linkgoal" data-id="${esc(g.id)}">${ui.tag(parent ? "Toward: " + parent.title : "Link to a goal")}</button><input id="tk-pf-mt${esc(g.id.replace(/\W+/g, ""))}" type="date" class="input org-fb t13 tk-when" value="${esc(F.goalDate.toISO(g.target))}" aria-label="By when" title="By when" data-change="tk-pf" data-path="midGoals.${esc(g.id)}.target"></div></div>${del("midGoals", g.id, g.title)}</div>`; }, (t) => `<div class="tk-row" role="heading" aria-level="4">${ui.label2(t)}</div>`);
     // Tasks › Goals (his word): goals first, then what they serve. Every line is a tinted field: tap and type.
     return `<div class="tk-list tk-cols">
       ${sec(ui.label2("Long-range goals"), (longs || textRow("None yet. Add your first goal below.")) + addRow("long", "Add a goal", "tk-pfadd", { coll: "longGoals" }), { foot: "One to five years out. Tap a goal to change its words; link it to the value it serves." })}
@@ -883,10 +971,28 @@
   F.on("tk-value-idea", (el) => save((p) => { if (!p.values.some((v) => v.title === el.dataset.title)) p.values.push({ id: F.uuid(), title: el.dataset.title, detail: "" }); }));
   F.onChange("tk-pf", (el) => {
     const [coll, id, field] = el.dataset.path.split(".");
-    const val = el.type === "date" ? F.goalDate.fromISO(el.value) : el.value;      // milestone "By when" date chooser (12-12)
+    let val = el.type === "date" ? F.goalDate.fromISO(el.value) : el.value;      // milestone "By when" date chooser (12-12)
+    // never a blank name, and a target year is a year (QA 12-12 #9, #13)
+    if ((field === "title" || field === "name") && !String(val).trim()) { const x = id ? (P()[coll] || []).find((y) => y.id === id) : null; if (x) el.value = x[field] || ""; return; }
+    if (coll === "longGoals" && field === "target") val = el.value = String(val).replace(/\D/g, "").slice(0, 4);
     save((p) => { if (!id) p[coll] = val; else { const x = p[coll].find((y) => y.id === id); if (x) x[field] = val; } }).catch((e) => F.toast(F.friendly(e.message)));
   });
-  F.on("tk-pf-del", (el) => save((p) => { p[el.dataset.coll] = p[el.dataset.coll].filter((x) => x.id !== el.dataset.id); }));
+  // the same Undo toast as tasks get (12-12 usability: values and goals vanished on one tap)
+  // the "Scheduled" chip opens the rock's calendar block (QA 12-12 #16)
+  F.on("tk-rock-ev", (el) => {
+    const wk = new Date(el.dataset.wk + "T00:00:00");
+    const r = normWeek(P().weeks?.[el.dataset.wk]).rocks.find((x) => x.id === el.dataset.id); if (!r) return;
+    const e = F.rockEvents(r.title, wk)[0];
+    if (e) F.openEventEdit(e); else F.toast("No calendar block found for this Big Rock this week.");
+  });
+  F.on("tk-pf-del", async (el) => {
+    const coll = el.dataset.coll, id = el.dataset.id, p0 = P(), i = (p0[coll] || []).findIndex((x) => x.id === id), item = p0[coll]?.[i];
+    if (!item) return;
+    if (!(await F.confirmDelete(item.title || item.name))) return;
+    await save((p) => { p[coll] = p[coll].filter((x) => x.id !== id); });
+    F.pruneLinksLater();
+    F.toast(`Removed: ${item.title || item.name || ""}`, { undo: () => save((p) => { if (!p[coll].some((x) => x.id === id)) p[coll].splice(Math.min(i, p[coll].length), 0, item); }) });
+  });
   F.on("tk-mid-done", (el) => save((p) => { const g = p.midGoals.find((x) => x.id === el.dataset.id); if (g) g.done = !g.done; }));
   F.onSubmit("tk-pfadd", async (f, form) => {
     const coll = form.dataset.coll, key = { values: "value", longGoals: "long", midGoals: "mid" }[coll], t = takeDraft(key); if (!t) return;
@@ -936,7 +1042,9 @@
     render,
     after(root) {
       dnd(root, (group, ids) => {
-        if (group.startsWith("day-")) F.cmd("renumber", { ids, letter: group.slice(4) }).catch((e) => F.toast(F.friendly(e.message)));
+        // done rows keep their numbers: only the open ones are renumbered (usability round 3 N1)
+        const done = new Set(doneToday().map((t) => t.id));
+        if (group.startsWith("day-")) F.cmd("renumber", { ids: ids.filter((id) => !done.has(id)), letter: group.slice(4) }).catch((e) => F.toast(F.friendly(e.message)));
       });
       if (!root._tkCtx) {
         root._tkCtx = true;
@@ -995,7 +1103,7 @@
           <div class="frow"><span class="lbl">Repeat</span><select id="te-repeat" class="bare" data-f="repeatRule">${REPEATS.map(([k, l]) => `<option value="${k}" ${k === d.repeatRule ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
           ${overloadNote()}` : ""}</div>
         ${d.hasDue ? "" : '<p class="ffoot">Turn on a due date to make it repeat.</p>'}</div>
-      <div class="fsec"><div class="fhead">Franklin</div><div class="fgroup">
+      <div class="fsec"><div class="fhead">Priority (A must · B should · C could)</div><div class="fgroup">
         <div class="frow seg-row">${ui.seg("", ["None", "A", "B", "C"], d.fc.letter || "None").replace(/data-act=""/g, 'data-x="letter"')}</div>
         ${d.fc.letter ? `<div class="frow"><span class="lbl">Order: ${esc(d.fc.letter + (d.fc.number ?? 1))}</span><div class="stepper"><button type="button" data-x="num" data-d="-1" aria-label="Decrease" ${(d.fc.number ?? 1) <= 1 ? "disabled" : ""}>${icon("minus")}</button><span></span><button type="button" data-x="num" data-d="1" aria-label="Increase" ${(d.fc.number ?? 1) >= 30 ? "disabled" : ""}>${icon("plus")}</button></div></div>` : ""}
         <div class="frow"><span class="lbl">Quadrant</span><select id="te-q" class="bare" data-f="quadrant"><option value="0">Not set</option>${[1, 2, 3, 4].map((q) => `<option value="${q}" ${d.fc.quadrant === q ? "selected" : ""}>${esc(QNAMES[q])}</option>`).join("")}</select></div>
@@ -1004,7 +1112,7 @@
         <div class="frow"><span class="lbl">Goal</span><select id="te-goal" class="bare" data-f="goal"><option value="">None</option>${goals.map((g) => `<option ${d.fc.goal === g.title ? "selected" : ""}>${esc(g.title)}</option>`).join("")}${d.fc.goal && !goals.some((g) => g.title === d.fc.goal) ? `<option selected>${esc(d.fc.goal)}</option>` : ""}</select></div>
         <div class="frow"><label class="lbl" for="te-rock">Big Rock</label><span class="switch"><input id="te-rock" type="checkbox" role="switch" data-f="bigRock" ${d.fc.bigRock ? "checked" : ""}></span></div>
         <div class="frow"><input id="te-del" class="bare" placeholder="Delegated to (optional)" value="${esc(d.fc.delegate || "")}" data-f="delegate" autocomplete="off"></div></div>
-        <p class="ffoot">A = vital, must do today · B = important, should do · C = optional. Number them in the order you'll do them. Goals come from Tasks › Goals.</p></div>
+        <details class="ffoot"><summary>What do these mean?</summary>A = vital, must do today · B = important, should do · C = optional. Number them in the order you'll do them. Quadrant = urgent vs. important: Q1 urgent and important, Q2 important but not urgent (where your best time goes), Q3 urgent but not important, Q4 neither. Goals come from Tasks › Goals.</details></div>
       <div class="fsec"><div class="fhead">${esc(checklist.length ? `Checklist · ${checklist.filter((i) => i.done).length} of ${checklist.length}` : "Checklist")}</div><div class="fgroup">
         ${checklist.map((it) => `<div class="frow"><button type="button" class="plain cbox ${it.done ? "on" : ""}" data-x="ctoggle" data-id="${it.id}" aria-label="${it.done ? "Done" : "Not done"}">${icon(it.done ? "checkmark.square.fill" : "square")}</button>
           <input id="te-c-${it.id}" class="bare ${it.done ? "strike muted" : ""}" placeholder="Step" value="${esc(it.text)}" data-f="citem" data-id="${it.id}" autocomplete="off">
@@ -1166,7 +1274,7 @@
       if (saved) return; saved = true;
       try {
         await save((p) => {
-          p.roles = roles.map((r) => ({ id: r.id, name: r.name }));
+          p.roles = roles.map((r) => ({ ...r, id: r.id, name: r.name }));   // keeps each role's color (hue)
           if (removed.size) for (const k of Object.keys(p.weeks)) { const w = normWeek(p.weeks[k]); w.rocks = w.rocks.filter((x) => !removed.has(x.roleID)); p.weeks[k] = w; }
         });
         for (const r of roles) {          // a renamed role keeps its to-dos: their role tag is rewritten to the new name
