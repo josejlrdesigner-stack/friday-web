@@ -799,7 +799,7 @@
             ${opts.length ? "" : `<option disabled>${mile ? "Add a long-range goal first" : "Add a value first"}</option>`}
             ${opts.map(([id, t]) => `<option value="${id}" ${id === cur ? "selected" : ""}>${esc(t)}</option>`).join("")}
             ${cur ? '<option value="__unlink">Unlink</option>' : ""}</select></label>
-          <input id="org-gt-${g.id}" class="input org-fb org-when" value="${esc(g.target || "")}" placeholder="${mile ? "By when" : "Target year"}" aria-label="${mile ? "By when" : "Target year"}" data-change="org-gf" data-path="${coll}.${g.id}.target" autocomplete="off"></div></div>`;
+          <input id="org-gt-${g.id}" ${mile ? 'type="date"' : ""} class="input org-fb org-when" value="${esc(mile ? F.goalDate.toISO(g.target) : g.target || "")}" placeholder="${mile ? "By when" : "Target year"}" aria-label="${mile ? "By when" : "Target year"}" data-change="org-gf" data-path="${coll}.${g.id}.target" autocomplete="off"></div></div>`;
     };
     return section("Long-range goals", (p.longGoals.length ? "" : '<p class="t15 muted">None yet. Add your first goal below.</p>')
         + p.longGoals.map((g) => row(g, "longGoals")).join("") + addField("org-add-goal", "Add a goal", "goal"),
@@ -808,7 +808,7 @@
         + p.midGoals.map((g) => row(g, "midGoals")).join("") + addField("org-add-mile", "Add a milestone", "mile"),
         "Steps this year, quarter or month toward a goal. Check one off when it's done.");
   }
-  F.onChange("org-gf", (el) => { const [coll, id, f] = el.dataset.path.split("."); save((p) => { const x = p[coll].find((y) => y.id === id); if (x) x[f] = el.value; }); });
+  F.onChange("org-gf", (el) => { const [coll, id, f] = el.dataset.path.split("."); const val = el.type === "date" ? F.goalDate.fromISO(el.value) : el.value; save((p) => { const x = p[coll].find((y) => y.id === id); if (x) x[f] = val; }); });
   F.on("org-g-done", (el) => save((p) => { const x = p[el.dataset.coll].find((y) => y.id === el.dataset.id); if (x) x.done = !x.done; }).then(() => hDraw()));
   F.on("org-del-g", (el) => {
     const coll = el.dataset.coll;

@@ -373,6 +373,8 @@
       { label: m.delegate ? `Delegated to ${m.delegate}` : "Delegate  D", icon: "person.fill.badge.plus", run: () => delegate(t, day) },
     ];
     if (m.delegate) items.push({ label: "Take it back", icon: "arrow.uturn.backward", run: () => F.cmd("set_franklin", { todoID: t.id, meta: fullFC({ ...m, delegate: null }) }, "Taken back: " + t.title) });
+    // time on the calendar for any task, like a Big Rock (12-12)
+    items.push({ label: "Block time…", icon: "calendar", run: () => F.openEventEdit?.(null, { day: t.due && t.due > new Date() ? t.due : new Date(), title: t.title }) });
     items.push({ label: "Edit…", icon: "pencil", run: () => openTodoEdit(t) });
     items.push({ label: "Delete  ✗  (keep on the page)", icon: "xmark", run: () => confirmDelete(t, day) });
     items.push({ label: "Trash  (erase completely)", icon: "trash", danger: true, run: () => confirmTrash(t) });
@@ -865,7 +867,7 @@
         <div class="h g8"><button type="button" class="plain linktag" data-act="tk-linkval" data-id="${esc(g.id)}">${ui.tag(valueName(p, g.valueID) ? "Serves: " + valueName(p, g.valueID) : "Link to a value")}</button>${fld(`longGoals.${g.id}.target`, g.target || "", "Target year", "t13 tk-when")}</div></div>${del("longGoals", g.id, g.title)}</div>`).join("");
     const mids = p.midGoals.map((g) => { const parent = p.longGoals.find((x) => x.id === g.parentID);
       return `<div class="tk-row top">${ui.check(!!g.done, "tk-mid-done", { id: g.id }, g.title)}<div class="v g8 grow">${fld(`midGoals.${g.id}.title`, g.title, "Milestone", "t15 w6", 1)}
-        <div class="h g8"><button type="button" class="plain linktag" data-act="tk-linkgoal" data-id="${esc(g.id)}">${ui.tag(parent ? "Toward: " + parent.title : "Link to a goal")}</button>${fld(`midGoals.${g.id}.target`, g.target || "", "By when", "t13 tk-when")}</div></div>${del("midGoals", g.id, g.title)}</div>`; }).join("");
+        <div class="h g8"><button type="button" class="plain linktag" data-act="tk-linkgoal" data-id="${esc(g.id)}">${ui.tag(parent ? "Toward: " + parent.title : "Link to a goal")}</button><input id="tk-pf-mt${esc(g.id.replace(/\W+/g, ""))}" type="date" class="input org-fb t13 tk-when" value="${esc(F.goalDate.toISO(g.target))}" aria-label="By when" title="By when" data-change="tk-pf" data-path="midGoals.${esc(g.id)}.target"></div></div>${del("midGoals", g.id, g.title)}</div>`; }).join("");
     // Tasks › Goals (his word): goals first, then what they serve. Every line is a tinted field: tap and type.
     return `<div class="tk-list tk-cols">
       ${sec(ui.label2("Long-range goals"), (longs || textRow("None yet. Add your first goal below.")) + addRow("long", "Add a goal", "tk-pfadd", { coll: "longGoals" }), { foot: "One to five years out. Tap a goal to change its words; link it to the value it serves." })}
@@ -881,7 +883,8 @@
   F.on("tk-value-idea", (el) => save((p) => { if (!p.values.some((v) => v.title === el.dataset.title)) p.values.push({ id: F.uuid(), title: el.dataset.title, detail: "" }); }));
   F.onChange("tk-pf", (el) => {
     const [coll, id, field] = el.dataset.path.split(".");
-    save((p) => { if (!id) p[coll] = el.value; else { const x = p[coll].find((y) => y.id === id); if (x) x[field] = el.value; } }).catch((e) => F.toast(F.friendly(e.message)));
+    const val = el.type === "date" ? F.goalDate.fromISO(el.value) : el.value;      // milestone "By when" date chooser (12-12)
+    save((p) => { if (!id) p[coll] = val; else { const x = p[coll].find((y) => y.id === id); if (x) x[field] = val; } }).catch((e) => F.toast(F.friendly(e.message)));
   });
   F.on("tk-pf-del", (el) => save((p) => { p[el.dataset.coll] = p[el.dataset.coll].filter((x) => x.id !== el.dataset.id); }));
   F.on("tk-mid-done", (el) => save((p) => { const g = p.midGoals.find((x) => x.id === el.dataset.id); if (g) g.done = !g.done; }));
@@ -978,7 +981,7 @@
         ${best ? `<button type="button" class="btn small" data-x="usebest" data-day="${D.key(best[0])}" style="align-self:flex-start">${esc(`Use ${fmtWide(best[0])} instead`)}</button>` : ""}</div></div>`;
     };
     const listColor = () => ls.find((l) => l.title === d.list)?.color || "#767E8A";
-    const goals = [...p.midGoals, ...p.longGoals];
+    const goals = [...p.longGoals];      // Goals = long-range goals only (12-12: the list showed milestones)
     const body = () => `<div class="narrow form te">
       <div class="fsec"><div class="fgroup"><div class="frow"><textarea id="te-title" class="bare auto" rows="1" placeholder="To-do" data-f="title" aria-label="To-do">${esc(d.title)}</textarea></div></div></div>
       <div class="fsec"><div class="fgroup">
@@ -1001,7 +1004,7 @@
         <div class="frow"><span class="lbl">Goal</span><select id="te-goal" class="bare" data-f="goal"><option value="">None</option>${goals.map((g) => `<option ${d.fc.goal === g.title ? "selected" : ""}>${esc(g.title)}</option>`).join("")}${d.fc.goal && !goals.some((g) => g.title === d.fc.goal) ? `<option selected>${esc(d.fc.goal)}</option>` : ""}</select></div>
         <div class="frow"><label class="lbl" for="te-rock">Big Rock</label><span class="switch"><input id="te-rock" type="checkbox" role="switch" data-f="bigRock" ${d.fc.bigRock ? "checked" : ""}></span></div>
         <div class="frow"><input id="te-del" class="bare" placeholder="Delegated to (optional)" value="${esc(d.fc.delegate || "")}" data-f="delegate" autocomplete="off"></div></div>
-        <p class="ffoot">A = vital, must do today · B = important, should do · C = optional. Number them in the order you'll do them. Goals come from the Values page.</p></div>
+        <p class="ffoot">A = vital, must do today · B = important, should do · C = optional. Number them in the order you'll do them. Goals come from Tasks › Goals.</p></div>
       <div class="fsec"><div class="fhead">${esc(checklist.length ? `Checklist · ${checklist.filter((i) => i.done).length} of ${checklist.length}` : "Checklist")}</div><div class="fgroup">
         ${checklist.map((it) => `<div class="frow"><button type="button" class="plain cbox ${it.done ? "on" : ""}" data-x="ctoggle" data-id="${it.id}" aria-label="${it.done ? "Done" : "Not done"}">${icon(it.done ? "checkmark.square.fill" : "square")}</button>
           <input id="te-c-${it.id}" class="bare ${it.done ? "strike muted" : ""}" placeholder="Step" value="${esc(it.text)}" data-f="citem" data-id="${it.id}" autocomplete="off">

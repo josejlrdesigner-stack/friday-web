@@ -924,8 +924,28 @@ const F = (() => {
     fetchAuth().then((a) => (a ? renderSignIn() : renderSetup())).catch(() => renderSignIn("Can't reach GitHub right now. Check your internet and reload."));
   }
 
+  /** A milestone's "By when", same as the app: stored "Feb 16, 2027"; older free text ("by Feb 16") still reads. */
+  const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const goalDate = {
+    toISO(s) {
+      let t = String(s || "").trim().replace(/^by\s+/i, ""); if (!t) return "";
+      let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/); if (m) return t;
+      m = t.match(/^([A-Za-z]{3,})\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/);
+      if (m) {
+        const mi = MON.findIndex((x) => m[1].toLowerCase().startsWith(x.toLowerCase())); if (mi < 0) return "";
+        const now = new Date(); let y = m[3] ? +m[3] : now.getFullYear();
+        if (!m[3] && new Date(y, mi, +m[2]) < new Date(now.getFullYear(), now.getMonth(), now.getDate())) y++;
+        return `${y}-${String(mi + 1).padStart(2, "0")}-${String(+m[2]).padStart(2, "0")}`;
+      }
+      m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+      if (m) { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; return `${y}-${String(+m[1]).padStart(2, "0")}-${String(+m[2]).padStart(2, "0")}`; }
+      return "";
+    },
+    fromISO(iso) { const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${MON[+m[2] - 1]} ${+m[3]}, ${m[1]}` : ""; },
+  };
+
   return {
-    CONFIG, DEMO, S, D, ui, $, $$, esc, uuid, nowSec,
+    CONFIG, DEMO, S, D, ui, $, $$, esc, uuid, nowSec, goalDate,
     // data
     snap, queue, prefs, rule, planner, roleIndex, roleClass, roleColor, todos, events, lists, calendars, defaultList, byPriority, prefsHiddenCalendars,
     mail: () => S.mail, devices: () => S.devices, status: () => S.status,

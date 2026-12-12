@@ -139,9 +139,9 @@
       const text = [d.notes, d.location].join("\n");
       d.links = [...new Set(text.match(/https?:\/\/[^\s<>"')]+/gi) || [])].slice(0, 8);
     } else {
-      const base = opts.day || new Date();
-      let start = new Date(base.getTime() + 3600000); start.setMinutes(0, 0, 0);
-      if (opts.day && !D.same(opts.day, new Date())) start = new Date(opts.day.getFullYear(), opts.day.getMonth(), opts.day.getDate(), 9, 0);
+      // today: the next full hour from NOW (a day passed in is often midnight → a 1:00 AM block in the past, 12-12)
+      let start = new Date(Date.now() + 3600000); start.setMinutes(0, 0, 0);
+      if (opts.day && !D.same(opts.day, new Date()) && opts.day > new Date()) start = new Date(opts.day.getFullYear(), opts.day.getMonth(), opts.day.getDate(), 9, 0);
       if (opts.start instanceof Date) start = new Date(opts.start);   // a tapped slot on the time grid
       d.start = start; d.end = new Date(start.getTime() + 3600000);
       if (opts.title) d.title = opts.title;
