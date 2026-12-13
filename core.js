@@ -279,6 +279,8 @@ const F = (() => {
       const before = plannerIDs(p);
       mutate(p);
       assignRoleHues(p);
+      // an emptied renewal line is dropped, never stored ({"Physical": ""}), same as the app
+      for (const w of Object.values(p.weeks || {})) if (w && w.saw) for (const k of Object.keys(w.saw)) if (!String(w.saw[k] ?? "").trim()) delete w.saw[k];
       // what this edit removed is a real delete: record it so the apps' union merge keeps it gone (sync fix 11-19)
       const now = plannerIDs(p);
       const tomb = new Set([...(p.deleted || []).map((x) => String(x).toUpperCase()), ...[...before].filter((i) => !now.has(i))]);

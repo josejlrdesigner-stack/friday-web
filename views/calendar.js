@@ -198,7 +198,12 @@
         <label class="frow"><span class="lbl">Ends</span><input class="bare evdt" type="${type}" id="ev-end" data-change="ev-end" value="${dt(d.end)}" min="${dt(d.start)}" ${dis}></label>
         <label class="frow"><span class="lbl">Calendar</span>${readOnly ? `<span class="val">${esc(d.calendar)}</span>`
           : `<span class="h g8"><span class="dot" style="background:${esc(curCal?.color || "#767E8A")}"></span><select class="bare" id="ev-cal" data-change="ev-cal">${calOpts.map((c) => `<option ${c.title === d.calendar ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></span>`}</label>
-      </div>${d.recurring && !readOnly ? '<p class="ffoot">This is a repeating event. When you save, you choose this event only or all future ones.</p>' : ""}</div>
+      </div>${(() => { // a gentle heads-up, never a block (owner 12-12, same as the app)
+        if (d.allDay || readOnly || !(d.end > d.start)) return "";
+        const tm = (x) => x.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        const clash = F.events().filter((e) => !e.allDay && e.start < d.end && e.end > d.start && !(event && e.itemID === event.itemID && +e.start === +event.start)).sort((a, b) => a.start - b.start);
+        return clash.length ? `<p class="ffoot ink2">Overlaps: ${esc(clash.slice(0, 2).map((e) => `${e.title} ${tm(e.start)}\u2013${tm(e.end)}`).join(", "))}${clash.length > 2 ? ` and ${clash.length - 2} more` : ""}</p>` : "";
+      })()}${d.recurring && !readOnly ? '<p class="ffoot">This is a repeating event. When you save, you choose this event only or all future ones.</p>' : ""}</div>
       <div class="fsec"><p class="fhead">Notes</p><div class="fgroup">
         <div class="frow"><textarea class="bare" id="ev-notes" data-input="ev-field" data-k="notes" placeholder="Notes" aria-label="Notes" rows="3" ${dis}>${esc(d.notes)}</textarea></div>
       </div></div>

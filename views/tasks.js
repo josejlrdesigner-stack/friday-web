@@ -912,7 +912,7 @@
     return `<div class="tk-list tk-cols">${head}${roles}${unassigned}${saw}</div>`;
   }
   F.on("tk-week", (el) => { const d = +el.dataset.dir; T.week = d === 0 ? D.weekStart(new Date()) : D.add(T.week, 7 * d); F.render(); });
-  F.on("tk-roles", () => openRolesSheet());
+  F.on("tk-roles", () => (F.openOrganizer ? F.openOrganizer("roles") : openRolesSheet()));   // one home for roles (owner 12-12)
   // deleting the weekly self-renewal keystone marks the week like the apps do, so no app puts it back (Jose 11-20)
   // asks first, offers to remove its calendar block, and Undo puts the rock back (QA 12-12, same as the apps)
   F.on("tk-rock-del", async (el) => {
@@ -956,17 +956,26 @@
     const mids = F.groupMilestones(p, (g) => { const parent = p.longGoals.find((x) => x.id === g.parentID);
       return `<div class="tk-row top">${ui.check(!!g.done, "tk-mid-done", { id: g.id }, g.title)}<div class="v g8 grow">${fld(`midGoals.${g.id}.title`, g.title, "Milestone", "t15 w6", 1)}
         <div class="h g8"><button type="button" class="plain linktag" data-act="tk-linkgoal" data-id="${esc(g.id)}">${ui.tag(parent ? "Toward: " + parent.title : "Link to a goal")}</button><input id="tk-pf-mt${esc(g.id.replace(/\W+/g, ""))}" type="date" class="input org-fb t13 tk-when" value="${esc(F.goalDate.toISO(g.target))}" aria-label="By when" title="By when" data-change="tk-pf" data-path="midGoals.${esc(g.id)}.target"></div></div>${del("midGoals", g.id, g.title)}</div>`; }, (t) => `<div class="tk-row" role="heading" aria-level="4">${ui.label2(t)}</div>`);
-    // Tasks › Goals (his word): goals first, then what they serve. Every line is a tinted field: tap and type.
+    // one home per thing (owner 12-12, same as the app): goals and values are edited on their Organizer pages;
+    // Tasks › Goals reads as a summary with an Edit button that opens that page
+    void values; void longs; void mids; void fld; void del;
+    const editBtn = (m, label) => ui.btn({ label: "Edit", kind: "small", cls: "tinted", act: "tk-edit-module", data: { m }, aria: label });
+    const goalRows = p.longGoals.map((g) => { const ms = p.midGoals.filter((m) => m.parentID === g.id);
+      const meta = [g.target || null, valueName(p, g.valueID) ? "Serves: " + valueName(p, g.valueID) : null,
+        ms.length ? `${ms.length} milestone${ms.length === 1 ? "" : "s"}${ms.some((m) => m.done) ? ` (${ms.filter((m) => m.done).length} done)` : ""}` : null].filter(Boolean);
+      return `<div class="tk-row"><div class="v g2 grow"><span class="t15 w6 ${g.done ? "muted" : "ink"}"${g.done ? ' style="text-decoration:line-through"' : ""}>${esc(g.title)}</span>${meta.length ? `<span class="t13 muted">${esc(meta.join(" · "))}</span>` : ""}</div></div>`; }).join("");
+    const loose = p.midGoals.filter((m) => !p.longGoals.some((g) => g.id === m.parentID)).length;
+    const valRows = p.values.map((v) => `<div class="tk-row"><div class="v g2 grow"><span class="t15 w6 ink">${esc(v.title)}</span>${v.detail ? `<span class="t13 muted">${esc(v.detail)}</span>` : ""}</div></div>`).join("");
     return `<div class="tk-list tk-cols">
-      ${sec(ui.label2("Long-range goals"), (longs || textRow("None yet. Add your first goal below.")) + addRow("long", "Add a goal", "tk-pfadd", { coll: "longGoals" }), { foot: "One to five years out. Tap a goal to change its words; link it to the value it serves." })}
-      ${sec(ui.label2("Milestones"), (mids || textRow("None yet. Add a milestone below.")) + addRow("mid", "Add a milestone", "tk-pfadd", { coll: "midGoals" }), { foot: "Steps this year, quarter or month toward a goal. Check one off when it's done." })}
-      ${sec(ui.label2("Mission"), `<div class="tk-row">${fld("mission", p.mission, "Who you want to be", "t15", true)}</div>`, { foot: "A sentence or two about who you want to be, built from your values." })}
-      ${sec(ui.label2("Governing values"), (values || textRow("None yet. Add one, or tap an idea below.")) + addRow("value", "Add a value", "tk-pfadd", { coll: "values" })
-        + (() => { const ideas = VALUE_IDEAS.filter((i) => !p.values.some((v) => v.title === i)); return ideas.length ? `<div class="tk-row"><div class="flow">${ideas.map((i) => ui.btn({ label: i, icon: "plus", kind: "small", act: "tk-value-idea", data: { title: i } })).join("")}</div></div>` : ""; })(),
-        { foot: "Two to five things you'd never trade away. When a day gets crowded, these decide what stays." })}
-      ${sec(ui.label2("Standing Compass"), `<div class="tk-row">${fld("actAs", p.actAs, "I act as…", "t15", true)}</div>`, { foot: "Your Compass for every week you don't write a new one. Leave it empty and Friday writes one each week from your roles, values and the week ahead." })}
+      ${sec(`${ui.label2("Goals")}<span class="sp"></span>${editBtn("goals", "Edit goals")}`, (goalRows || textRow("No goals yet. Tap Edit to add a long-range goal and the milestones toward it."))
+        + (loose ? `<div class="tk-row"><span class="t13 muted">${loose} milestone${loose === 1 ? "" : "s"} not linked to a goal</span></div>` : ""))}
+      ${sec(`${ui.label2("Values & mission")}<span class="sp"></span>${editBtn("values", "Edit values and mission")}`,
+        (p.mission ? `<div class="tk-row"><span class="t15 ink" style="font-style:italic">${esc(p.mission)}</span></div>` : "")
+        + (p.actAs ? `<div class="tk-row"><span class="t13 ink2">Standing Compass: ${esc(p.actAs)}</span></div>` : "")
+        + (valRows || textRow("No values yet. Tap Edit to name what matters most.")))}
       <p class="t13 muted">Daily tasks connect upward through their role and goal tags.</p></div>`;
   }
+  F.on("tk-edit-module", (el) => F.openOrganizer?.(el.dataset.m));
   const VALUE_IDEAS = ["Family comes first", "Health and energy", "Integrity", "Keep learning", "Faith", "Financial security"];
   F.on("tk-value-idea", (el) => save((p) => { if (!p.values.some((v) => v.title === el.dataset.title)) p.values.push({ id: F.uuid(), title: el.dataset.title, detail: "" }); }));
   F.onChange("tk-pf", (el) => {
