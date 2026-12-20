@@ -491,10 +491,11 @@
     const failed = F.snap()?.failed || {};
     const sent = new Map((F.S.payload?.queue?.value || []).map((c) => [c.id, c]));
     const seen = dismissed();
-    const rows = Object.entries(failed).filter(([id]) => !seen.has(id) && (!sent.has(id) || TODO_KINDS.has(sent.get(id).kind)));
+    // a change this browser knows was an event's shows on Calendar instead (it keeps its own card there)
+    const rows = Object.entries(failed).filter(([id]) => { if (seen.has(id)) return false; const c = sent.get(id) || F.sentCmd(id); return !c || TODO_KINDS.has(c.kind); });
     if (!rows.length) return "";
     return `<div class="card attention p16 v g8"><span class="h g8 t15 w6 c-attention">${icon("exclamationmark.triangle.fill", 'style="width:17px;height:17px;flex:none"')}Your iPhone couldn't make ${rows.length === 1 ? "this change" : `these ${rows.length} changes`}</span>
-      ${rows.map(([id, msg]) => { const c = sent.get(id); const what = c?.title || findTodo(c?.todoID)?.title || c?.name || ""; return `<p class="t15 ink">${esc((what ? `“${what}”: ` : "") + msg)}</p>`; }).join("")}
+      ${rows.map(([id, msg]) => { const c = sent.get(id) || F.sentCmd(id); const what = c?.title || findTodo(c?.todoID)?.title || c?.name || ""; return `<p class="t15 ink">${esc((what ? `“${what}”: ` : "") + msg)}</p>`; }).join("")}
       ${ui.actbar([ui.btn({ label: "OK", kind: "small", act: "tk-failed-ok", data: { ids: rows.map(([id]) => id).join(",") } })])}</div>`;
   }
   F.on("tk-failed-ok", (el) => { const s = dismissed(); el.dataset.ids.split(",").forEach((i) => s.add(i)); try { localStorage.setItem("friday.tasksFailedSeen", JSON.stringify([...s].slice(-200))); } catch {} F.render(); });

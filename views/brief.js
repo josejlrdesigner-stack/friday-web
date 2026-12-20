@@ -486,6 +486,8 @@
   F.view("brief", {
     render() {
       if (!F.snap()) {
+        // sync failing: the banner above says why; "waiting for your iPhone" would blame the phone (owner 12-20)
+        if (F.S.error) return header(new Date());
         return `${header(new Date())}<section class="panel"><p class="t15 muted">Waiting for your iPhone. Open F.R.I.D.A.Y. on the iPhone once so it can share your day.</p></section>`;
       }
       const now = new Date();

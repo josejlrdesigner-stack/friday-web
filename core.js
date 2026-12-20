@@ -92,7 +92,8 @@ const F = (() => {
 
   // ------------------------------------------------------------ session + sign-in
   function saveSession(remember) {
-    const s = JSON.stringify({ creds: S.creds, user: S.user || null, dataKey: S.dataKey && FCrypto.b64(S.dataKey), salt: S.salt && FCrypto.b64(S.salt) });
+    const s = JSON.stringify({ creds: S.creds, user: S.user || null, dataKey: S.dataKey && FCrypto.b64(S.dataKey), salt: S.salt && FCrypto.b64(S.salt),
+                               authKey: S.authKey && FCrypto.b64(S.authKey), authSalt: S.authSalt || null });
     try { (remember ? localStorage : sessionStorage).setItem("friday.session", s); } catch {}
   }
   function loadSession() {
@@ -101,15 +102,46 @@ const F = (() => {
       if (!s) return false;
       const j = JSON.parse(s);
       S.creds = j.creds; S.user = j.user || null; S.dataKey = j.dataKey ? FCrypto.unb64(j.dataKey) : null; S.salt = j.salt ? FCrypto.unb64(j.salt) : null;
+      S.authKey = j.authKey ? FCrypto.unb64(j.authKey) : null; S.authSalt = j.authSalt || null;
       return !!S.creds;
     } catch { return false; }
   }
   function signOut() {
     try { sessionStorage.removeItem("friday.session"); localStorage.removeItem("friday.session"); } catch {}
-    Object.assign(S, { creds: null, user: null, password: null, dataKey: null, salt: null, payload: null, sha: null, mail: null });
+    Object.assign(S, { creds: null, user: null, password: null, dataKey: null, salt: null, authKey: null, authSalt: null, payload: null, sha: null, mail: null, error: null });
     location.hash = ""; boot();
   }
+  // always the live copy: getFile asks GitHub's API with cache "no-store" and a fresh ?t= on every call, so a sign-in
+  // saved from another address (localhost, another computer) is seen here at once
   async function fetchAuth() { const f = await getFile(CONFIG.webRepo, "auth.json", false); return f ? JSON.parse(f.text) : null; }
+
+  /** The access key stopped working (401). If it was replaced from another device or address, auth.json holds the new
+   *  one: open it with the sign-in key this browser saved and carry on without asking. true = syncing again; false =
+   *  he signs in again (a session saved before 12-20 has no sign-in key, or the password changed). Never logs. */
+  async function recoverKey() {
+    if (!S.user) return false;
+    let auth; try { auth = await fetchAuth(); } catch { return false; }
+    const entry = auth?.users?.[await FCrypto.sha256hex(S.user)];
+    if (!entry || !S.authKey || entry.salt !== S.authSalt) return false;
+    let creds;
+    try { creds = JSON.parse(FCrypto.dec.decode(await FCrypto.open(JSON.stringify({ v: 1, salt: entry.salt, data: entry.data }), S.authKey))); }
+    catch { return false; }
+    if (!creds?.token || creds.token === S.creds?.token) return false;   // same key: it really expired, a new one is needed
+    const old = S.creds; S.creds = creds;
+    try { await load(); } catch { S.creds = old; return false; }
+    if (S.error) { S.creds = old; return false; }
+    saveSession(!!localStorage.getItem("friday.session"));
+    return true;
+  }
+  /** load(), and on a refused key one quiet recovery try. */
+  async function loadRecovering() {
+    try { await load(); }
+    catch (e) {
+      if (e.message !== "expired-key") throw e;
+      if (await recoverKey()) return;
+      S.error = "expired-key";
+    }
+  }
   async function signIn(username, password, remember) {
     const auth = await fetchAuth();
     if (!auth) throw new Error("not-set-up");
@@ -118,7 +150,7 @@ const F = (() => {
     if (!entry) throw new Error("wrong-password");
     const key = await FCrypto.deriveKey(u + "\n" + password, FCrypto.unb64(entry.salt), auth.iter || CONFIG.authIter);
     S.creds = JSON.parse(FCrypto.dec.decode(await FCrypto.open(JSON.stringify({ v: 1, salt: entry.salt, data: entry.data }), key)));
-    S.password = password; S.user = u;
+    S.password = password; S.user = u; S.authKey = key; S.authSalt = entry.salt;
     await load();
     saveSession(remember);
   }
@@ -136,15 +168,17 @@ const F = (() => {
     if (S.error) { const m = S.error; S.creds = null; S.password = null; S.dataKey = null;
       throw new Error(/expired-key/.test(m) ? "GitHub didn't accept that access key. Check steps 2 and 3."
         : "Use the same password you already use for F.R.I.D.A.Y.; it also unlocks your synced data. Nothing was changed."); }
-    const u = f.u.trim().toLowerCase(), salt = FCrypto.random(16);
-    const key = await FCrypto.deriveKey(u + "\n" + f.p, salt, CONFIG.authIter);
-    const sealed = JSON.parse(await FCrypto.seal(FCrypto.enc.encode(JSON.stringify(S.creds)), key, salt));
+    const u = f.u.trim().toLowerCase(), uh = await FCrypto.sha256hex(u);
     const cur = await getFile(CONFIG.webRepo, "auth.json").catch(() => null);
     const auth = cur ? JSON.parse(cur.text) : { v: 1, iter: CONFIG.authIter, users: {} };
-    auth.users[await FCrypto.sha256hex(u)] = { salt: sealed.salt, data: sealed.data };
+    // same username: keep its salt, so every browser still holding this sign-in picks the new key up by itself
+    const salt = auth.users[uh]?.salt ? FCrypto.unb64(auth.users[uh].salt) : FCrypto.random(16);
+    const key = await FCrypto.deriveKey(u + "\n" + f.p, salt, auth.iter || CONFIG.authIter);
+    const sealed = JSON.parse(await FCrypto.seal(FCrypto.enc.encode(JSON.stringify(S.creds)), key, salt));
+    auth.users[uh] = { salt: sealed.salt, data: sealed.data };
     try { await putFile(CONFIG.webRepo, "auth.json", JSON.stringify(auth, null, 1), cur?.sha, "Sign-in for F.R.I.D.A.Y."); }
     catch (e) { S.creds = null; throw new Error(e.message === "expired-key" ? "That key can't save to friday-web. Check steps 2 and 3." : e.message); }
-    S.password = f.p;
+    S.password = f.p; S.user = u; S.authKey = key; S.authSalt = sealed.salt;
     await load().catch(() => {});
     saveSession(false);
   }
@@ -255,8 +289,19 @@ const F = (() => {
 
   // ------------------------------------------------------------ the data (write side)
   /** Queue a change for the iPhone/iPad app to apply (see CONTRACT.md for every kind). */
+  /** What this browser sent, kept after the queue drops it, so a refusal can still say which change it was (QA 12-20). */
+  const sentKey = "friday.sentCmds";
+  function sentCmds() { try { return JSON.parse(localStorage.getItem(sentKey) || "{}"); } catch { return {}; } }
+  function rememberSent(c) {
+    const m = sentCmds(); m[c.id] = { kind: c.kind, title: c.title || c.name || "", todoID: c.todoID || null, at: c.at };
+    const keep = Object.entries(m).sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).slice(0, 150);
+    try { localStorage.setItem(sentKey, JSON.stringify(Object.fromEntries(keep))); } catch {}
+  }
+  /** A command by id: still queued, or one this browser sent earlier. */
+  const sentCmd = (id) => (S.payload?.queue?.value || []).find((c) => c.id === id) || sentCmds()[id] || null;
   async function cmd(kind, payload = {}, toastText) {
     const c = { id: uuid(), at: nowSec(), kind, ...payload };
+    rememberSent(c);
     await writeSection("queue", (v) => [...(v || []).filter((x) => !applied().has(x.id)), c]);
     if (toastText) toast(toastText);
     render();
@@ -740,7 +785,7 @@ const F = (() => {
     const top = scr.scrollTop, prevTab = scr.dataset.tab;
     scr.dataset.tab = S.tab;
     const ae = document.activeElement, focusId = ae?.id, selStart = ae?.selectionStart, selEnd = ae?.selectionEnd;
-    scr.innerHTML = `<div class="screen-inner">${v ? v.render() : '<p class="muted">Loading…</p>'}</div>`;
+    scr.innerHTML = `<div class="screen-inner">${syncBanner()}${v ? v.render() : '<p class="muted">Loading…</p>'}</div>`;
     if (prevTab === S.tab) scr.scrollTop = top; else scr.scrollTop = 0;
     if (focusId && !ae.closest("dialog")) { const el = document.getElementById(focusId); if (el) { el.focus(); try { el.setSelectionRange(selStart, selEnd); } catch {} } }
     $("#tabs").innerHTML = TABS.map(([k, label, ic]) => `<button type="button" class="tab sec-${k}" role="tab" data-act="tab" data-tab="${k}" aria-selected="${S.tab === k}"><span class="ic">${icon(ic, S.tab === k ? 'stroke-width="2"' : "")}${tabBadge(k)}</span>${label}</button>`).join("");
@@ -885,7 +930,8 @@ const F = (() => {
     S.syncingNow = true; render();
     const before = S.mail?.at || 0, snapBefore = snap()?.at || 0;
     try {
-      await load();
+      await loadRecovering();
+      if (S.error) return;
       if (!DEMO && !queue().some((c) => c.kind === "mail_refresh")) await cmd("mail_refresh");
       toast("Asked your iPhone for new mail…");
       const started = Date.now();
@@ -903,12 +949,29 @@ const F = (() => {
   const syncButton = () => ui.btn({ kind: "icon", filled: true, act: "sync-now", aria: "Sync now", title: "Sync now",
     labelHTML: null, icon: "arrow.triangle.2.circlepath", cls: S.syncingNow ? "is-syncing" : "", disabled: S.syncingNow });
 
+  /** Shown on every screen while sync fails: the real reason and the one thing to do. */
+  function syncBanner() {
+    if (DEMO || !S.error) return "";
+    const key = S.error === "expired-key";
+    const btns = key ? ui.actbar([ui.btn({ label: "Replace the access key", act: "auth-replace-key" }), ui.btn({ label: "Sign in again", kind: "primary", act: "auth-signin-again" })])
+                     : ui.actbar([ui.btn({ label: "Try again", kind: "primary", act: "sync-now" })]);
+    return `<section class="card attention p16 v g8 syncbanner" role="alert"><span class="label2 c-attention">Sync stopped</span>
+      <p class="t15 ink2">${esc(key ? friendly("expired-key") : "Couldn't reach your synced data: " + friendly(S.error))}</p>
+      <p class="t13 muted">Your iPhone and iPad keep syncing. Nothing on this page is lost.</p>${btns}</section>`;
+  }
+  on("auth-signin-again", () => {
+    const u = S.user || "";
+    try { sessionStorage.removeItem("friday.session"); localStorage.removeItem("friday.session"); } catch {}
+    Object.assign(S, { creds: null, password: null, dataKey: null, salt: null, authKey: null, authSalt: null, payload: null, sha: null, mail: null, error: null });
+    renderSignIn("", u);
+  });
+
   async function refresh() {
-    try { await load(); } catch (e) { if (e.message === "need-password" || e.message === "wrong-password") return signOut(); }
+    try { await loadRecovering(); } catch (e) { if (e.message === "need-password" || e.message === "wrong-password") return signOut(); }
     render();
   }
   function friendly(e) {
-    return ({ "expired-key": "the GitHub access key expired or was removed. Sign out, then on the sign-in screen choose Replace the access key.", conflict: "another device saved at the same moment. Try again.",
+    return ({ "expired-key": "GitHub didn't accept this browser's access key. It was replaced on another device, or it expired. Sign in again; if that doesn't fix it, replace the access key.", conflict: "another device saved at the same moment. Try again.",
               "wrong-password": "That username or password isn't right.", "not-set-up": "Sign-in isn't set up yet. Reload the page." })[e] || e;
   }
 
@@ -917,10 +980,10 @@ const F = (() => {
     $("#root").innerHTML = `<div class="auth"><div class="panel">
       <div class="auth-band h g8" style="justify-content:center">${ui.fmark(28)}<span class="t17 w7" style="letter-spacing:2.4px">F.R.I.D.A.Y.</span></div>${inner}</div></div>`;
   }
-  function renderSignIn(error = "") {
+  function renderSignIn(error = "", user = "") {
     authShell(`<h1 class="t20 w6" style="text-align:center">Sign in</h1>
       <form class="v g16" data-form="signin">
-        <label class="field"><span>Username</span><input class="input" name="u" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+        <label class="field"><span>Username</span><input class="input" name="u" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required value="${esc(user)}"></label>
         <label class="field"><span>Password</span><input class="input" name="p" type="password" autocomplete="current-password" required></label>
         <label class="h g12" style="min-height:44px">${ui.switch("remember", false)}<span class="t15">Keep me signed in on this computer</span></label>
         <p class="err" role="alert">${esc(error)}</p>
@@ -928,7 +991,7 @@ const F = (() => {
       </form>
       <p class="t13 muted" style="text-align:center">The same username and password as F.R.I.D.A.Y. on your iPhone and iPad.</p>
       <button type="button" class="btn link" data-act="auth-replace-key">GitHub access key expired? Replace the access key</button>`);
-    $("[name=u]")?.focus();
+    (user ? $("[name=p]") : $("[name=u]"))?.focus();
   }
   function renderSetup() {
     authShell(`<h1 class="t20 w6">Set up your sign-in (once)</h1>
@@ -960,7 +1023,7 @@ const F = (() => {
     $("#root").innerHTML = "";
     if (DEMO) { S.creds = { demo: true }; await load(); render(); return; }
     if (loadSession()) {
-      try { await load(); } catch (e) { if (e.message === "need-password" || e.message === "wrong-password") { signOut(); return; } }
+      try { await loadRecovering(); } catch (e) { if (e.message === "need-password" || e.message === "wrong-password") { signOut(); return; } }
       render(); return;
     }
     authShell('<p class="muted" style="text-align:center">Checking…</p>');
@@ -992,7 +1055,7 @@ const F = (() => {
     // data
     snap, queue, prefs, rule, planner, roleIndex, roleClass, roleColor, todos, events, lists, calendars, defaultList, byPriority, prefsHiddenCalendars,
     mail: () => S.mail, devices: () => S.devices, status: () => S.status,
-    cmd, savePlanner, setPref, writeSection, load, refresh, getFile, putFile, friendly,
+    cmd, sentCmd, applied, savePlanner, setPref, writeSection, load, refresh, getFile, putFile, friendly,
     // ui
     toast, sheet, pickDate, alert, core, addIcons, icon, SEC_ICON, accountColor, render, refreshSheets, syncNow, syncButton, onRender, celebrate, isBig,
     view, on, onInput, onChange, onSubmit, signOut, boot,

@@ -77,17 +77,21 @@
   }
   /** snapshot.failed: changes the iPhone couldn't carry out, shown where they belong. kinds = which command kinds to list. */
   const failedMap = () => F.snap()?.failed || {};
+  // refusals stay until he taps OK, even after the queue has dropped the command (QA 12-20: the card vanished on the next change)
+  const seenKey = "friday.calFailedSeen";
+  const failSeen = () => { try { return new Set(JSON.parse(localStorage.getItem(seenKey) || "[]")); } catch { return new Set(); } };
   function failedCard(kinds) {
-    const f = failedMap(), cutoff = F.nowSec() - 3 * 86400;
+    const f = failedMap(), cutoff = F.nowSec() - 3 * 86400, seen = failSeen();
     const words = { add_event: "Add event", update_event: "Change event", delete_event: "Delete event", add_todo: "Add to-do", update_todo: "Change to-do",
       complete_todo: "Check off", uncomplete_todo: "Uncheck", delete_todo: "Delete to-do", move_todo: "Move to-do", forward_todos: "Forward to-dos", set_franklin: "Set priority", renumber: "Renumber" };
     const todoTitle = (id) => F.todos().find((t) => t.id === id)?.title;
-    const rows = (F.S.payload?.queue?.value || []).filter((c) => f[c.id] && kinds.includes(c.kind) && (c.at || 0) > cutoff)
-      .map((c) => { const what = c.title || todoTitle(c.todoID) || ""; return `<li><span class="w6">${esc(words[c.kind] || c.kind)}${what ? ": " + esc(what) : ""}</span><br><span class="muted">${esc(f[c.id])}</span></li>`; });
-    if (!rows.length) return "";
+    const hits = Object.keys(f).map((id) => [id, F.sentCmd(id)]).filter(([id, c]) => c && !seen.has(id) && kinds.includes(c.kind) && (c.at || 0) > cutoff);
+    if (!hits.length) return "";
+    const rows = hits.map(([id, c]) => { const what = c.title || todoTitle(c.todoID) || ""; return `<li><span class="w6">${esc(words[c.kind] || c.kind)}${what ? ": " + esc(what) : ""}</span><br><span class="muted">${esc(f[id])}</span></li>`; });
     return `<div class="card attention p16 v g8 failedcard" role="status"><span class="h g8 top c-attention t15 w5">${F.icon("exclamationmark.triangle.fill", 'class="wi"')}<span>Your iPhone couldn't do ${rows.length === 1 ? "this change" : `these ${rows.length} changes`}.</span></span>
-      <ul class="t13 ink">${rows.join("")}</ul></div>`;
+      <ul class="t13 ink">${rows.join("")}</ul>${ui.actbar([ui.btn({ label: "OK", kind: "small", act: "cal-failed-ok", data: { ids: hits.map(([id]) => id).join(",") } })])}</div>`;
   }
+  F.on("cal-failed-ok", (el) => { const s = failSeen(); el.dataset.ids.split(",").forEach((i) => s.add(i)); try { localStorage.setItem(seenKey, JSON.stringify([...s].slice(-200))); } catch {} F.render(); });
   const EVENT_KINDS = ["add_event", "update_event", "delete_event"];
   const TODO_KINDS = ["add_todo", "update_todo", "complete_todo", "uncomplete_todo", "delete_todo", "move_todo", "forward_todos", "set_franklin", "renumber"];
   F.calKit = { failedCard, EVENT_KINDS, TODO_KINDS, failedMap, eventRow, allDayChips, filterButton, accessOffRow, eventsOn, evColor, hexRGBA, calendarAccess, remindersAccess, findEvent };
@@ -268,8 +272,10 @@
     s.busy = true; s.api.update();
     try {
       if (s.event) {
+        // base = the event as this sheet showed it: the iPhone refuses the change if another device changed it since (QA 12-20)
         await F.cmd("update_event", { itemID: s.event.itemID, occurrenceStart: sec(s.event.start), allFuture: !!allFuture, title: d.title, start: sec(start), end: sec(end),
-          allDay: d.allDay, location: d.location, notes: d.notes, calendar: d.calendar }, toastText);
+          allDay: d.allDay, location: d.location, notes: d.notes, calendar: d.calendar,
+          baseTitle: s.event.title, baseStart: sec(s.event.start), baseEnd: sec(s.event.end) }, toastText.replace(/^Saved /, "Saving ") + (s.event ? ". Waiting for your iPhone…" : ""));
       } else {
         await F.cmd("add_event", { title: d.title, start: sec(start), end: sec(end), allDay: d.allDay, location: d.location, notes: d.notes || undefined, calendar: d.calendar || undefined }, toastText);
       }
@@ -408,7 +414,7 @@
         const dragAttrs = canDrag ? `data-drag="1" data-item="${esc(e.itemID)}" data-s="${Math.round(e.start / 1000)}" data-e="${Math.round(e.end / 1000)}" data-di="${di}" data-rec="${e.repeats ? 1 : 0}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Shift+ArrowUp Alt+Shift+ArrowDown"` : "";
         return `<button type="button" class="tg-ev ${past ? "past" : ""} ${h < 36 ? "short" : ""} ${tight ? "tight" : ""} ${e.pending ? "pending" : ""} ${canDrag ? "dr" : ""}" data-act="cal-open-event" data-id="${esc(e.id)}" ${dragAttrs}
           style="top:${top}px;height:${h}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px);--evc:${hexRGBA(bar, past ? 0.6 : 1)};--evt:${hexRGBA(col, past ? 0.09 : 0.18)}"
-          aria-label="${esc(`${e.title}, ${time}${rock ? ", Big Rock" : ""}${canDrag ? ". Drag to move; Alt and arrow keys move it 15 minutes, add Shift to change its length" : ""}`)}">${canDrag && h >= 28 ? '<i class="tg-grip" aria-hidden="true"></i>' : ""}
+          aria-label="${esc(`${e.title}, ${time}${rock ? ", Big Rock" : ""}${e.pending ? ", waiting for your iPhone to save it" : ""}${canDrag ? ". Drag to move; Alt and arrow keys move it 15 minutes, add Shift to change its length" : ""}`)}">${canDrag && h >= 28 ? '<i class="tg-grip" aria-hidden="true"></i>' : ""}
           <span class="tg-et">${rock ? F.icon("mountain.2", 'class="tg-rock"') : ""}<span class="${h < 36 ? "ell" : "tg-tt"}" style="--lines:${tLines};--lines-n:${fit}">${esc(e.title)}</span></span>${showTm ? `<span class="tg-tm">${esc(D.time(e.start))}<span class="tg-end"> – ${esc(D.time(e.end))}</span></span>` : ""}</button>`;
       }).join("");
       let nowLine = "";
@@ -560,17 +566,32 @@
     const wk = (x) => D.weekStart(new Date(x * 1000)).getTime();
     if (/^big rock\s*[:·]/i.test(ev.title) && wk(ns) !== wk(ev.s)) { F.toast("A Big Rock block stays in its own week. Move it within this week."); F.render(); return; }
     const t = (x) => D.time(new Date(x * 1000)), sameDay = D.same(new Date(ns * 1000), new Date(ev.s * 1000));
-    const text = (ns !== ev.s ? `Moved “${ev.title}” to ${sameDay ? "" : D.wdShort(new Date(ns * 1000)) + " "}${t(ns)}` : `“${ev.title}” now ends ${t(ne)}`) + (ev.rec ? " (this one only)" : "");
-    await F.cmd("update_event", { itemID: ev.item, occurrenceStart: ev.s, allFuture: false, title: ev.title, start: ns, end: ne });
+    // only queued until the iPhone carries it out: said as "Moving…", then confirmed (or refused) when it has (QA 12-20)
+    const where = ns !== ev.s ? `to ${sameDay ? "" : D.wdShort(new Date(ns * 1000)) + " "}${t(ns)}` : `to end at ${t(ne)}`;
+    const text = `${ns !== ev.s ? "Moving" : "Changing"} “${ev.title}” ${where}${ev.rec ? " (this one only)" : ""}. Waiting for your iPhone…`;
+    const c = await F.cmd("update_event", { itemID: ev.item, occurrenceStart: ev.s, allFuture: false, title: ev.title, start: ns, end: ne, baseTitle: ev.title, baseStart: ev.s, baseEnd: ev.e });
+    watchApplied(c.id, ns !== ev.s ? `Moved “${ev.title}” ${where}.` : `“${ev.title}” now ends ${t(ne)}.`, ev.title);
     F.render();   // the queued change is already applied by F.events(): drawn at the new time at once (QA #12)
     F.toast(text, { undo: () => {
       // the event's editor is open: it still shows the dropped time, and Save would move it again. Close it (QA 12-19)
       const open = F.calendarOpenSheet?.();
       const oe = open?.event;
       if (oe && (oe.itemID === ev.item || (oe.title === ev.title && Math.abs(oe.start / 1000 - ns) < 60))) open.api.close();
-      return F.cmd("update_event", { itemID: ev.item, occurrenceStart: ns, allFuture: false, title: ev.title, start: ev.s, end: ev.e });
+      return F.cmd("update_event", { itemID: ev.item, occurrenceStart: ns, allFuture: false, title: ev.title, start: ev.s, end: ev.e, baseTitle: ev.title, baseStart: ns, baseEnd: ne });
     } });
   }
+  /** A queued change: once the iPhone has run it, say so (done, or why not). */
+  const watching = new Map();
+  function watchApplied(id, doneText, title) { watching.set(id, { doneText, title, at: Date.now() }); }
+  F.onRender(() => {
+    if (!watching.size) return;
+    const done = new Set(F.snap()?.applied || []), f = failedMap();
+    for (const [id, w] of watching) {
+      if (f[id]) { watching.delete(id); F.toast(`Your iPhone couldn't change “${w.title}”: ${f[id]}`); }
+      else if (done.has(id)) { watching.delete(id); F.toast(w.doneText); }
+      else if (Date.now() - w.at > 30 * 60000) watching.delete(id);
+    }
+  });
   function dragBegin(st) {
     st.on = true; st.el.classList.add("dragging", st.mode === "move" ? "moving" : "resizing");
     document.body.classList.add(st.mode === "move" ? "ev-grabbing" : "ev-resizing");

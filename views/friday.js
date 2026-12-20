@@ -572,7 +572,7 @@ This conversation started ${new Date().toLocaleDateString("en-US", { weekday: "l
         if (!sp || !ns) return "Need the event id (from get_schedule) and a new start.";
         const e = findEvent(i.event_id); if (!e) return "Couldn't find or move that event.";
         let ne = parseDate(i.new_end); if (!ne || ne <= ns) ne = new Date(ns.getTime() + (e.end - e.start));
-        await q("update_event", { itemID: sp.itemID, occurrenceStart: e.start.getTime() / 1000, start: ns.getTime() / 1000, end: ne.getTime() / 1000 });
+        await q("update_event", { itemID: sp.itemID, occurrenceStart: e.start.getTime() / 1000, start: ns.getTime() / 1000, end: ne.getTime() / 1000, baseTitle: e.title, baseStart: e.start.getTime() / 1000, baseEnd: e.end.getTime() / 1000 });
         action(`Moved event to ${day(ns)} ${time(ns)}`);
         return `Moved it to ${day(ns)} at ${time(ns)}.`;
       }
