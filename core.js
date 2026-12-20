@@ -510,10 +510,12 @@ const F = (() => {
     if (el.parentElement !== host) host.appendChild(el);
     el.innerHTML = `<span>${esc(t)}</span>${opts.undo ? '<button type="button" class="btn link" id="toast-undo">Undo</button>' : ""}`;
     el.classList.toggle("has-undo", !!opts.undo);
-    if (opts.undo) $("#toast-undo").onclick = async () => { el.classList.remove("show"); try { await opts.undo(); } catch (e) { toast("Couldn't undo: " + friendly(e.message)); } };
+    if (opts.undo) $("#toast-undo").onclick = async () => { el.classList.remove("show", "has-undo"); try { await opts.undo(); } catch (e) { toast("Couldn't undo: " + friendly(e.message)); } };
     // usability re-test E (owner): Undo 8 s, a delete 10 s, a plain note 4 s; the clock stops while the pointer or a finger is on it
     const ms = !opts.undo ? 4000 : /^(Deleted|Trashed|Removed|Delete)/.test(t) ? 10000 : 8000;
-    const arm = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), ms); };
+    // hidden = gone: no Undo left behind that a stray click could still fire
+    const hide = () => { el.classList.remove("show", "has-undo"); const u = el.querySelector("#toast-undo"); if (u) { u.onclick = null; u.disabled = true; } };
+    const arm = () => { clearTimeout(toastTimer); toastTimer = setTimeout(hide, ms); };
     el.onpointerenter = el.onpointerdown = () => clearTimeout(toastTimer);
     el.onpointerleave = el.onpointerup = el.onpointercancel = () => { if (el.classList.contains("show")) arm(); };
     el.classList.add("show"); arm();

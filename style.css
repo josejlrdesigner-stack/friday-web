@@ -490,7 +490,10 @@ dialog.alert .aa button.cancel { font-weight: 700; }
   background: var(--panel); color: var(--ink); border-radius: var(--r-card); padding: 12px 16px; font-size: 15px; font-weight: 600;
   box-shadow: var(--shadow-raised); width: max-content; max-width: min(520px, calc(100vw / var(--zoom, 1) - 32px)); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
-#toast.has-undo { pointer-events: auto; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; }
+/* clickable only while showing: a faded Undo toast kept taking clicks (and its hidden Undo reverted moves) — QA 12-19 */
+#toast.has-undo:not(.show) { pointer-events: none; }
+#toast.has-undo.show { pointer-events: auto; }
+#toast.has-undo { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; }
 #toast .btn.link { min-height: 44px; font-weight: 700; }
 
 /* ProgressView */

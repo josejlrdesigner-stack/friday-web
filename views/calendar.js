@@ -26,7 +26,13 @@
     const a = D.start(day), b = D.add(a, 1);
     return all.filter((e) => e.start < b && e.end > a);
   }
-  const findEvent = (id) => F.events().find((e) => e.id === id);
+  // by id; failing that (the id changed after a move or a sync), the same item at the same start shown on the button.
+  // Never "any event of that item": for a repeating one that would be another occurrence or the series (QA 12-19 #11)
+  const findEvent = (id, el) => {
+    const hit = F.events().find((e) => e.id === id); if (hit || !el?.dataset?.item) return hit;
+    const s = Number(el.dataset.s);
+    return F.events().find((e) => e.itemID === el.dataset.item && Math.round(e.start / 1000) === s);
+  };
 
   /** EventRow: time column + color bar + title/tags + location · calendar + chevron. Stacks the time when narrow. */
   function eventRow(e, now, dimPast = true) {
@@ -86,7 +92,7 @@
   const TODO_KINDS = ["add_todo", "update_todo", "complete_todo", "uncomplete_todo", "delete_todo", "move_todo", "forward_todos", "set_franklin", "renumber"];
   F.calKit = { failedCard, EVENT_KINDS, TODO_KINDS, failedMap, eventRow, allDayChips, filterButton, accessOffRow, eventsOn, evColor, hexRGBA, calendarAccess, remindersAccess, findEvent };
 
-  F.on("cal-open-event", (el) => { const e = findEvent(el.dataset.id); if (e) openEventEdit(e); });
+  F.on("cal-open-event", (el) => { const e = findEvent(el.dataset.id, el); if (e) openEventEdit(e); else F.toast("That event just changed. Tap it again in a moment."); });
   F.on("cal-filter", () => openCalendarFilter());
 
   // ------------------------------------------------------------ CalendarFilterView
@@ -127,6 +133,7 @@
   const localDT = (d) => `${D.key(d)}T${D.hhmm(d)}`;
   const parseDT = (v, allDay) => (v ? new Date(allDay ? v.slice(0, 10) + "T00:00" : v) : null);
   let ev = null;   // the open sheet's state
+  F.calendarOpenSheet = () => ev;
 
   function openEventEdit(event, opts = {}) {
     const cals = F.calendars();
@@ -555,7 +562,14 @@
     const t = (x) => D.time(new Date(x * 1000)), sameDay = D.same(new Date(ns * 1000), new Date(ev.s * 1000));
     const text = (ns !== ev.s ? `Moved “${ev.title}” to ${sameDay ? "" : D.wdShort(new Date(ns * 1000)) + " "}${t(ns)}` : `“${ev.title}” now ends ${t(ne)}`) + (ev.rec ? " (this one only)" : "");
     await F.cmd("update_event", { itemID: ev.item, occurrenceStart: ev.s, allFuture: false, title: ev.title, start: ns, end: ne });
-    F.toast(text, { undo: () => F.cmd("update_event", { itemID: ev.item, occurrenceStart: ns, allFuture: false, title: ev.title, start: ev.s, end: ev.e }) });
+    F.render();   // the queued change is already applied by F.events(): drawn at the new time at once (QA #12)
+    F.toast(text, { undo: () => {
+      // the event's editor is open: it still shows the dropped time, and Save would move it again. Close it (QA 12-19)
+      const open = F.calendarOpenSheet?.();
+      const oe = open?.event;
+      if (oe && (oe.itemID === ev.item || (oe.title === ev.title && Math.abs(oe.start / 1000 - ns) < 60))) open.api.close();
+      return F.cmd("update_event", { itemID: ev.item, occurrenceStart: ns, allFuture: false, title: ev.title, start: ev.s, end: ev.e });
+    } });
   }
   function dragBegin(st) {
     st.on = true; st.el.classList.add("dragging", st.mode === "move" ? "moving" : "resizing");
@@ -596,8 +610,14 @@
     if (!st.on) return;
     DRG.block = true; setTimeout(() => { DRG.block = false; }, 350);   // the click that ends a drag doesn't open the event
     if (commit && (st.ns !== st.ev.s || st.ne !== st.ev.e)) commitMove(st.el, st.ns, st.ne).catch((e) => F.toast(F.friendly(e.message)));
-    else F.render();
+    else {
+      F.render();
+      // held or dragged and let go on the same time: that was a tap → open the event (QA 12-19 #5)
+      if (commit) { const e = findEvent(st.el.dataset.id, st.el); if (e) openEventEdit(e); }
+    }
   }
+  // where the press began: a click that started on ANY event is never "a click on empty grid" (QA 12-19)
+  document.addEventListener("pointerdown", (e) => { DRG.downOnEvent = !!e.target.closest?.(".tg-ev, #toast"); }, true);
   document.addEventListener("pointerdown", (e) => {
     const el = e.target.closest?.(".tg-ev.dr"); if (!el || e.button !== 0) return;
     const col = el.closest(".tg-col"), body = el.closest(".tg-body"); if (!col || !body) return;
@@ -613,7 +633,7 @@
     const dx = e.clientX - st.x, dy = e.clientY - st.y;
     if (!st.on) {
       if (st.touch) { if (Math.hypot(dx, dy) > 8) { clearTimeout(st.timer); DRG.st = null; } return; }   // moved before the hold: a scroll
-      if (Math.hypot(dx, dy) < 4) return;
+      if (Math.hypot(dx, dy) < 6) return;          // a click with a little mouse jitter stays a click (QA #12)
       dragBegin(st); try { st.el.setPointerCapture(st.id); } catch {}
     }
     e.preventDefault(); dragPaint(st, dx, dy);
@@ -623,7 +643,8 @@
   document.addEventListener("pointerup", (e) => { if (DRG.st && e.pointerId === DRG.st.id) dragEnd(true); });
   document.addEventListener("pointercancel", () => dragEnd(false));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && DRG.st?.on) { e.preventDefault(); dragEnd(false); } });
-  document.addEventListener("click", (e) => { if (DRG.block && e.target.closest?.(".tg-ev")) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  // the click that ends a drag is not a click: not on the event (no editor) and not on the grid (no New event)
+  document.addEventListener("click", (e) => { if (DRG.block && e.target.closest?.(".tg-ev, .tg-col, .tg-body")) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   document.addEventListener("contextmenu", (e) => { if (DRG.st?.on) e.preventDefault(); });
   // keyboard: Alt+↑/↓ moves 15 minutes, Alt+Shift+↑/↓ changes the length (the VoiceOver actions in the app)
   document.addEventListener("keydown", (e) => {
@@ -636,7 +657,7 @@
 
   // tap an empty slot → New event at that time (30-minute snap)
   document.addEventListener("click", (e) => {
-    const col = e.target.closest?.(".tg-col"); if (!col || e.target.closest(".tg-ev")) return;
+    const col = e.target.closest?.(".tg-col"); if (!col || e.target.closest(".tg-ev") || DRG.downOnEvent) return;
     const r = col.getBoundingClientRect(), H = r.height / 24;   // works under the text-size zoom too
     const mins = Math.max(0, Math.min(23.5 * 60, Math.floor(((e.clientY - r.top) / H) * 2) * 30));
     const d = D.parse(col.dataset.day);
