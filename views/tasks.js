@@ -946,34 +946,15 @@
   // ------------------------------------------------------------ Values page (productivity pyramid)
   function valuesPage() {
     const p = P();
-    const fld = (path, value, placeholder, cls = "t15", multi = false) => multi
-      ? `<textarea id="tk-pf-${esc(path.replace(/\W+/g, ""))}" class="input org-fb ${cls} auto" rows="${multi === 1 ? 1 : 2}" placeholder="${esc(placeholder)}" data-change="tk-pf" data-path="${esc(path)}">${esc(value)}</textarea>`
-      : `<input id="tk-pf-${esc(path.replace(/\W+/g, ""))}" class="input org-fb ${cls}" placeholder="${esc(placeholder)}" value="${esc(value)}" data-change="tk-pf" data-path="${esc(path)}" autocomplete="off">`;
-    const del = (coll, id, what) => `<button type="button" class="btn icon rdel" data-act="tk-pf-del" data-coll="${coll}" data-id="${esc(id)}" aria-label="${esc("Delete " + what)}">${icon("trash")}</button>`;
-    const values = p.values.map((v) => `<div class="tk-row top"><div class="v g4 grow">${fld(`values.${v.id}.title`, v.title, "Value", "t15 w6", 1)}${fld(`values.${v.id}.detail`, v.detail || "", "What it means to you", "t15 ink2", 1)}</div>${del("values", v.id, v.title)}</div>`).join("");
-    const longs = p.longGoals.map((g) => `<div class="tk-row top"><div class="v g8 grow">${fld(`longGoals.${g.id}.title`, g.title, "Goal", "t15 w6", 1)}
-        <div class="h g8"><button type="button" class="plain linktag" data-act="tk-linkval" data-id="${esc(g.id)}">${ui.tag(valueName(p, g.valueID) ? "Serves: " + valueName(p, g.valueID) : "Link to a value")}</button>${fld(`longGoals.${g.id}.target`, g.target || "", "Target year", "t13 tk-when")}</div></div>${del("longGoals", g.id, g.title)}</div>`).join("");
-    const mids = F.groupMilestones(p, (g) => { const parent = p.longGoals.find((x) => x.id === g.parentID);
-      return `<div class="tk-row top">${ui.check(!!g.done, "tk-mid-done", { id: g.id }, g.title)}<div class="v g8 grow">${fld(`midGoals.${g.id}.title`, g.title, "Milestone", "t15 w6", 1)}
-        <div class="h g8"><button type="button" class="plain linktag" data-act="tk-linkgoal" data-id="${esc(g.id)}">${ui.tag(parent ? "Toward: " + parent.title : "Link to a goal")}</button><input id="tk-pf-mt${esc(g.id.replace(/\W+/g, ""))}" type="date" class="input org-fb t13 tk-when" value="${esc(F.goalDate.toISO(g.target))}" aria-label="By when" title="By when" data-change="tk-pf" data-path="midGoals.${esc(g.id)}.target"></div></div>${del("midGoals", g.id, g.title)}</div>`; }, (t) => `<div class="tk-row" role="heading" aria-level="4">${ui.label2(t)}</div>`);
-    // one home per thing (owner 12-12, same as the app): goals and values are edited on their Organizer pages;
-    // Tasks › Goals reads as a summary with an Edit button that opens that page
-    void values; void longs; void mids; void fld; void del;
+    // goals: the Organizer's own editor, reused (Goals spec 12-19: editable here again, one editor); values stay a summary
     const editBtn = (m, label) => ui.btn({ label: "Edit", kind: "small", cls: "tinted", act: "tk-edit-module", data: { m }, aria: label });
-    const goalRows = p.longGoals.map((g) => { const ms = p.midGoals.filter((m) => m.parentID === g.id);
-      const meta = [g.target || null, valueName(p, g.valueID) ? "Serves: " + valueName(p, g.valueID) : null,
-        ms.length ? `${ms.length} milestone${ms.length === 1 ? "" : "s"}${ms.some((m) => m.done) ? ` (${ms.filter((m) => m.done).length} done)` : ""}` : null].filter(Boolean);
-      return `<div class="tk-row"><div class="v g2 grow"><span class="t15 w6 ${g.done ? "muted" : "ink"}"${g.done ? ' style="text-decoration:line-through"' : ""}>${esc(g.title)}</span>${meta.length ? `<span class="t13 muted">${esc(meta.join(" · "))}</span>` : ""}</div></div>`; }).join("");
-    const loose = p.midGoals.filter((m) => !p.longGoals.some((g) => g.id === m.parentID)).length;
     const valRows = p.values.map((v) => `<div class="tk-row"><div class="v g2 grow"><span class="t15 w6 ink">${esc(v.title)}</span>${v.detail ? `<span class="t13 muted">${esc(v.detail)}</span>` : ""}</div></div>`).join("");
     return `<div class="tk-list tk-cols">
-      ${sec(`${ui.label2("Goals")}<span class="sp"></span>${editBtn("goals", "Edit goals")}`, (goalRows || textRow("No goals yet. Tap Edit to add a long-range goal and the milestones toward it."))
-        + (loose ? `<div class="tk-row"><span class="t13 muted">${loose} milestone${loose === 1 ? "" : "s"} not linked to a goal</span></div>` : ""))}
+      <div class="v g12 tk-goals"><p class="t15 ink2">Goals for the next 1–5 years, and the steps toward them.</p>${F.organizer.goalsModule()}</div>
       ${sec(`${ui.label2("Values & mission")}<span class="sp"></span>${editBtn("values", "Edit values and mission")}`,
         (p.mission ? `<div class="tk-row"><span class="t15 ink" style="font-style:italic">${esc(p.mission)}</span></div>` : "")
         + (p.actAs ? `<div class="tk-row"><span class="t13 ink2">Standing Compass: ${esc(p.actAs)}</span></div>` : "")
-        + (valRows || textRow("No values yet. Tap Edit to name what matters most.")))}
-      <p class="t13 muted">Daily tasks connect upward through their role and goal tags.</p></div>`;
+        + (valRows || textRow("No values yet. Tap Edit to name what matters most.")))}</div>`;
   }
   F.on("tk-edit-module", (el) => F.openOrganizer?.(el.dataset.m));
   const VALUE_IDEAS = ["Family comes first", "Health and energy", "Integrity", "Keep learning", "Faith", "Financial security"];
@@ -1064,6 +1045,7 @@
         });
       }
       root.querySelectorAll("textarea.auto").forEach(autosize);
+      F.organizer?.autosize?.(root);          // the Goals editor's fields (Tasks › Goals)
     },
   });
   const autosize = (ta) => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };

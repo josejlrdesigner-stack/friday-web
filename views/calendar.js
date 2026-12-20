@@ -395,9 +395,13 @@
         const time = `${D.time(e.start)} – ${D.time(e.end)}`;
         // the title gets the room first: the time line shows only when the title still has two lines above it
         const fit = Math.max(1, Math.floor((h - 8) / 17)), showTm = h >= 36, tLines = Math.max(1, fit - 1), tight = showTm && fit < 3;
-        return `<button type="button" class="tg-ev ${past ? "past" : ""} ${h < 36 ? "short" : ""} ${tight ? "tight" : ""} ${e.pending ? "pending" : ""}" data-act="cal-open-event" data-id="${esc(e.id)}"
+        // drag to move / bottom edge to resize: only a whole-day-inside, writable, already-saved event (same as the app)
+        const cal = F.calendars().find((c) => c.title === e.calendar || c.id === e.calendarID);
+        const canDrag = !e.pending && cal?.writable !== false && e.start >= a && e.end <= b;
+        const dragAttrs = canDrag ? `data-drag="1" data-item="${esc(e.itemID)}" data-s="${Math.round(e.start / 1000)}" data-e="${Math.round(e.end / 1000)}" data-di="${di}" data-rec="${e.repeats ? 1 : 0}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Shift+ArrowUp Alt+Shift+ArrowDown"` : "";
+        return `<button type="button" class="tg-ev ${past ? "past" : ""} ${h < 36 ? "short" : ""} ${tight ? "tight" : ""} ${e.pending ? "pending" : ""} ${canDrag ? "dr" : ""}" data-act="cal-open-event" data-id="${esc(e.id)}" ${dragAttrs}
           style="top:${top}px;height:${h}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px);--evc:${hexRGBA(bar, past ? 0.6 : 1)};--evt:${hexRGBA(col, past ? 0.09 : 0.18)}"
-          aria-label="${esc(`${e.title}, ${time}${rock ? ", Big Rock" : ""}`)}">
+          aria-label="${esc(`${e.title}, ${time}${rock ? ", Big Rock" : ""}${canDrag ? ". Drag to move; Alt and arrow keys move it 15 minutes, add Shift to change its length" : ""}`)}">${canDrag && h >= 28 ? '<i class="tg-grip" aria-hidden="true"></i>' : ""}
           <span class="tg-et">${rock ? F.icon("mountain.2", 'class="tg-rock"') : ""}<span class="${h < 36 ? "ell" : "tg-tt"}" style="--lines:${tLines};--lines-n:${fit}">${esc(e.title)}</span></span>${showTm ? `<span class="tg-tm">${esc(D.time(e.start))}<span class="tg-end"> – ${esc(D.time(e.end))}</span></span>` : ""}</button>`;
       }).join("");
       let nowLine = "";
@@ -535,6 +539,91 @@
     F.render();
   });
   F.on("cal-pickday", (el) => { cursor = D.parse(el.dataset.day); if (D.same(cursor, new Date())) cursor = null; setView("day"); F.render(); });
+  // ------------------------------------------------------------ drag an event (Day / 3 Days / Week), same rules as the app
+  // Mouse: click-drag. Touch: hold, then drag (a plain swipe still scrolls). Bottom edge = change the end time.
+  // 15-minute snap, live time label, saved to the real calendar through the iPhone, Undo in the toast. A repeating
+  // event changes this occurrence only; a Big Rock block stays in its own week.
+  const SNAP = 15;
+  const DRG = { st: null, block: false };
+  const evAt = (el) => ({ item: el.dataset.item, s: +el.dataset.s, e: +el.dataset.e, di: +el.dataset.di, rec: el.dataset.rec === "1",
+    title: findEvent(el.dataset.id)?.title || "" });
+  async function commitMove(el, ns, ne) {
+    const ev = evAt(el);
+    if (ns === ev.s && ne === ev.e) return;
+    const wk = (x) => D.weekStart(new Date(x * 1000)).getTime();
+    if (/^big rock\s*[:·]/i.test(ev.title) && wk(ns) !== wk(ev.s)) { F.toast("A Big Rock block stays in its own week. Move it within this week."); F.render(); return; }
+    const t = (x) => D.time(new Date(x * 1000)), sameDay = D.same(new Date(ns * 1000), new Date(ev.s * 1000));
+    const text = (ns !== ev.s ? `Moved “${ev.title}” to ${sameDay ? "" : D.wdShort(new Date(ns * 1000)) + " "}${t(ns)}` : `“${ev.title}” now ends ${t(ne)}`) + (ev.rec ? " (this one only)" : "");
+    await F.cmd("update_event", { itemID: ev.item, occurrenceStart: ev.s, allFuture: false, title: ev.title, start: ns, end: ne });
+    F.toast(text, { undo: () => F.cmd("update_event", { itemID: ev.item, occurrenceStart: ns, allFuture: false, title: ev.title, start: ev.s, end: ev.e }) });
+  }
+  function dragBegin(st) {
+    st.on = true; st.el.classList.add("dragging");
+    st.label = document.createElement("span"); st.label.className = "tg-dlabel"; st.label.setAttribute("aria-hidden", "true");
+    // near a side of the grid, the label sits against that side instead of hanging out of the card
+    const r = st.el.getBoundingClientRect(), g = st.el.closest(".tg-body").getBoundingClientRect();
+    if (r.right > g.right - 60) st.label.classList.add("end"); else if (r.left < g.left + 110) st.label.classList.add("start");
+    st.el.appendChild(st.label); dragPaint(st, 0, 0);
+    navigator.vibrate?.(8);
+  }
+  function dragPaint(st, dx, dy) {
+    const { el, ev, H, colW, n } = st, len = ev.e - ev.s, min0 = Math.round((ev.s - st.day0) / 60);
+    let dm = Math.round(dy / (H / 60) / SNAP) * SNAP, dd = 0;
+    if (st.mode === "move") {
+      dm = Math.min(Math.max(dm, -min0), 24 * 60 - len / 60 - min0);
+      dd = colW ? Math.min(Math.max(Math.round(dx / colW), -ev.di), n - 1 - ev.di) : 0;
+      st.ns = ev.s + dm * 60 + dd * 86400; st.ne = st.ns + len;
+      el.style.transform = `translate(${dd * colW}px, ${dm * H / 60}px)`;
+    } else {
+      st.ns = ev.s; st.ne = Math.min(Math.max(ev.e + dm * 60, ev.s + SNAP * 60), st.day0 + 86400);
+      el.style.height = Math.max(20, (st.ne - ev.s) / 3600 * H - 2) + "px";
+    }
+    st.label.textContent = `${D.time(new Date(st.ns * 1000))} – ${D.time(new Date(st.ne * 1000))}`;
+  }
+  function dragEnd(commit) {
+    const st = DRG.st; DRG.st = null; if (!st) return;
+    clearTimeout(st.timer);
+    if (!st.on) return;
+    DRG.block = true; setTimeout(() => { DRG.block = false; }, 350);   // the click that ends a drag doesn't open the event
+    if (commit && (st.ns !== st.ev.s || st.ne !== st.ev.e)) commitMove(st.el, st.ns, st.ne).catch((e) => F.toast(F.friendly(e.message)));
+    else F.render();
+  }
+  document.addEventListener("pointerdown", (e) => {
+    const el = e.target.closest?.(".tg-ev.dr"); if (!el || e.button !== 0) return;
+    const col = el.closest(".tg-col"), body = el.closest(".tg-body"); if (!col || !body) return;
+    const r = el.getBoundingClientRect(), cr = col.getBoundingClientRect();
+    const day0 = Math.round(D.parse(col.dataset.day).getTime() / 1000);
+    const st = { el, ev: evAt(el), x: e.clientX, y: e.clientY, H: cr.height / 24, colW: cr.width, n: body.querySelectorAll(".tg-col").length,
+      day0, mode: e.clientY > r.bottom - 10 || e.target.closest(".tg-grip") ? "resize" : "move", touch: e.pointerType !== "mouse", on: false, id: e.pointerId };
+    DRG.st = st;
+    if (st.touch) st.timer = setTimeout(() => { if (DRG.st === st) { dragBegin(st); try { el.setPointerCapture(st.id); } catch {} } }, 350);
+  });
+  document.addEventListener("pointermove", (e) => {
+    const st = DRG.st; if (!st || e.pointerId !== st.id) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y;
+    if (!st.on) {
+      if (st.touch) { if (Math.hypot(dx, dy) > 8) { clearTimeout(st.timer); DRG.st = null; } return; }   // moved before the hold: a scroll
+      if (Math.hypot(dx, dy) < 4) return;
+      dragBegin(st); try { st.el.setPointerCapture(st.id); } catch {}
+    }
+    e.preventDefault(); dragPaint(st, dx, dy);
+  });
+  // a held touch must not scroll the day while it drags
+  document.addEventListener("touchmove", (e) => { if (DRG.st?.on) e.preventDefault(); }, { passive: false });
+  document.addEventListener("pointerup", (e) => { if (DRG.st && e.pointerId === DRG.st.id) dragEnd(true); });
+  document.addEventListener("pointercancel", () => dragEnd(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && DRG.st?.on) { e.preventDefault(); dragEnd(false); } });
+  document.addEventListener("click", (e) => { if (DRG.block && e.target.closest?.(".tg-ev")) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  document.addEventListener("contextmenu", (e) => { if (DRG.st?.on) e.preventDefault(); });
+  // keyboard: Alt+↑/↓ moves 15 minutes, Alt+Shift+↑/↓ changes the length (the VoiceOver actions in the app)
+  document.addEventListener("keydown", (e) => {
+    const el = e.target.closest?.(".tg-ev.dr"); if (!el || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    e.preventDefault(); e.stopPropagation();
+    const ev = evAt(el), d = (e.key === "ArrowDown" ? 1 : -1) * SNAP * 60, day0 = Math.round(D.start(new Date(ev.s * 1000)).getTime() / 1000);
+    if (e.shiftKey) { const ne = Math.min(Math.max(ev.e + d, ev.s + SNAP * 60), day0 + 86400); commitMove(el, ev.s, ne); }
+    else { const ns = Math.min(Math.max(ev.s + d, day0), day0 + 86400 - (ev.e - ev.s)); commitMove(el, ns, ns + (ev.e - ev.s)); }
+  }, true);
+
   // tap an empty slot → New event at that time (30-minute snap)
   document.addEventListener("click", (e) => {
     const col = e.target.closest?.(".tg-col"); if (!col || e.target.closest(".tg-ev")) return;

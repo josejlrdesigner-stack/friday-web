@@ -71,7 +71,7 @@
       ? `<div class="v g4"><span class="h g8"><span class="t12 w7 ink2">Time used</span><span class="sp"></span><span class="t12 w7 ink2 num">Day ${nd.day} of ${nd.total}</span></span>${ui.pbar(nd.day, nd.total, `Day ${nd.day} of ${nd.total}`, "", "var(--g-friday)")}</div>`
       : `<p class="invite">Give this goal a “by” date to see how much of the 90 days is used.</p>`;
     const ms = mn && nd.dated
-      ? `<div class="v g4"><span class="h g8"><span class="t12 w7 ink2">Milestones</span><span class="sp"></span><span class="t12 w7 ink2 num">${md} of ${mn} done</span></span>${ui.pbar(md, mn, `${md} of ${mn} milestones done`, "done-fill")}</div>`
+      ? `<div class="v g4"><span class="h g8"><span class="t12 w7 ink2">Weekly steps</span><span class="sp"></span><span class="t12 w7 ink2 num">${md} of ${mn} done</span></span>${ui.pbar(md, mn, `${md} of ${mn} weekly steps done`, "done-fill")}</div>`
       : "";
     return time + ms;
   }
@@ -89,7 +89,7 @@
         <p class="t-card-title wrap">${esc(nd.g.title)}</p>
         ${goalBars(nd)}
         ${nd.milestones.length ? `<ul class="rit-ms">${nd.milestones.map((m) => `<li class="${m.done ? "done" : ""}">${F.icon(m.done ? "checkmark" : "dot")}<span>${esc(m.title)}</span></li>`).join("")}</ul>
-          ${nd.dated ? "" : `<p class="t13 muted">${nd.milestones.filter((m) => m.done).length} of ${F.plural(nd.milestones.length, "milestone")} done</p>`}` : ""}
+          ${nd.dated ? "" : `<p class="t13 muted">${nd.milestones.filter((m) => m.done).length} of ${F.plural(nd.milestones.length, "weekly step")} done</p>`}` : ""}
       </section>` : "";
     const a1Card = `<section class="rit-card sec-brief">
         ${ui.label2("First thing")}

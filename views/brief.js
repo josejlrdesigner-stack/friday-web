@@ -493,13 +493,13 @@
       const top = header(now) + phoneSyncBanner() + accessBanner() + K().failedCard([...K().TODO_KINDS, ...K().EVENT_KINDS]);   // the coaching card sits below the core cards (mockup)
       // compact branch (one column, the app's iPhone order): First thing · Next up · Inbox · Day load · Big Rocks, then the rest
       const compact = `<div class="v cgap only-compact">
-          ${firstThing()}<div class="pair">${nextUpCard(now)}${inboxCard(ms)}</div>${dayLoadCard(now, 104, b, ms)}${bigRocksCard(now)}${guideCard(now)}${todoPanel(b)}${commsSummary(ms, true)}${todayPanel(now)}${weekPanel(now)}
+          ${firstThing()}<div class="pair">${nextUpCard(now)}${inboxCard(ms)}</div>${dayLoadCard(now, 104, b, ms)}${bigRocksCard(now)}${milestonesCard()}${guideCard(now)}${todoPanel(b)}${commsSummary(ms, true)}${todayPanel(now)}${weekPanel(now)}
         </div>`;
       // non-compact branch: First thing | Next up | Inbox, then Day load | Big Rocks, then (Today + Week) | (To-dos + Email)
       const wide = `<div class="v cgap only-wide">
           <div class="bgrid">${firstThing()}${nextUpCard(now)}${inboxCard(ms, true)}</div>
           <div class="cols two eq">${dayLoadCard(now, 120, b, ms)}${bigRocksCard(now)}</div>
-          ${guideCard(now)}
+          ${milestonesCard()}${guideCard(now)}
           <div class="cols two">
             <div class="v cgap">${todayPanel(now)}${weekPanel(now)}</div>
             <div class="v cgap">${todoPanel(b)}${commsSummary(ms, false)}</div>
@@ -509,6 +509,21 @@
     },
     after() { if (F.snap()) ringPlayed = true; },
   });
+
+  /** "Next milestones": the three nearest dated Milestones not done yet, with their goal (same as the app). */
+  function milestonesCard() {
+    const p = F.planner(); if (!p || !F.organizer?.isSetUp?.()) return "";
+    const list = (p.midGoals || []).filter((g) => !g.done && String(g.title || "").trim())
+      .map((g) => ({ g, iso: F.goalDate.toISO(g.target) })).filter((x) => x.iso).sort((a, b) => (a.iso < b.iso ? -1 : 1)).slice(0, 3);
+    const head = ui.cardHead("tasks", "Next milestones", "", "flag");
+    if (!list.length) return `<section class="card p16 v g12 mscard">${head}<p class="t-secondary">No dated milestones.</p>
+        ${ui.actbar([ui.btn({ label: "Add a milestone", icon: "plus", kind: "small", cls: "tinted", act: "brief-goals" })])}</section>`;
+    const rows = list.map(({ g, iso }) => { const parent = (p.longGoals || []).find((x) => x.id === g.parentID)?.title;
+      return `<span class="v g2"><span class="t15 w6 ink">${esc(g.title)}</span><span class="t13 ink2">${esc(["By " + F.goalDate.fromISO(iso), parent].filter(Boolean).join(" · "))}</span></span>`; }).join("");
+    return `<section class="card p16 v g12 mscard">${head}
+      <button type="button" class="plain v g8 press" data-act="brief-goals" aria-label="${esc("Next milestones. Open Tasks, Goals")}">${rows}</button></section>`;
+  }
+  F.on("brief-goals", () => F.openTasks?.("values"));
 
   // ------------------------------------------------------------ actions
   F.on("brief-settings", () => { if (F.openSettings) F.openSettings(); });

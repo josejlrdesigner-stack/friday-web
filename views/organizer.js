@@ -112,7 +112,7 @@
   const QUESTIONS = [
     { id: 1, title: "The regret & legacy filter",
       prompt: "Think about a week that felt completely wasted versus a week where you felt deeply fulfilled. What was the single biggest difference between the two?",
-      why: "Your answer shows your governing values, what makes a week worth it. They become the top of your pyramid and your Compass.",
+      why: "Your answer shows your Values, what makes a week worth it. They become the top of your pyramid and your Weekly Compass.",
       chips: ["Uninterrupted deep focus", "Being fully present with loved ones", "Making visible progress on big goals", "Feeling calm and in control of my time"],
       placeholder: "e.g. I got to be with my kids and still finished the big stuff" },
     { id: 2, title: "The jar & sand audit",
@@ -137,7 +137,7 @@
       placeholder: "e.g. my morning run" },
     { id: 6, title: "The needle-mover test",
       prompt: "If you could fast-forward 90 days and celebrate one breakthrough that took huge pressure off your shoulders, what would it be?",
-      why: "That's your 90-day goal. You'll get weekly milestones for it, and I'll speak up if your A tasks stop moving it forward.",
+      why: "That's your 90-day goal. You'll get weekly steps for it, and I'll speak up if your A tasks stop moving it forward.",
       chips: ["Launch or finish a major work project", "Get finances & budgets completely organized", "Establish a sustainable health routine", "Clear my backlog & build a daily system"],
       placeholder: "e.g. land a senior role" },
   ];
@@ -284,7 +284,8 @@
       if (r.ninetyDay) {
         const target = D.md(D.add(new Date(), 90));
         let g = p.midGoals.find((x) => x.title === r.ninetyDay);
-        if (!g) { g = { id: F.uuid(), title: r.ninetyDay, target: `by ${target}`, done: false }; p.midGoals.push(g); }
+        // a new 90-day goal sits under the latest long-range goal (same as the app, Goals spec 12-19); no migration
+        if (!g) { const lg = p.longGoals[p.longGoals.length - 1]; g = { id: F.uuid(), title: r.ninetyDay, target: `by ${target}`, done: false, ...(lg ? { parentID: lg.id } : {}) }; p.midGoals.push(g); }
         pr.needleGoalID = g.id;
         const role = p.roles.find((x) => x.name === r.milestoneRole) || p.roles[0];
         if (role) r.milestones.slice(0, 3).forEach((m, i) => updWeek(p, D.add(new Date(), 7 * i), (w) => { if (!w.rocks.some((x) => x.title === m)) w.rocks.push({ id: F.uuid(), roleID: role.id, title: m, done: false, scheduled: false }); }));
@@ -457,13 +458,13 @@
     const bs = bufferStart(r.peak, r.focusMinutes, r.bufferMinutes, W.addCWindow ? r.slump : null, W.addBatch ? r.batchTimes : []);
     return `<div class="v g16">
       <div class="v g8"><h2 class="t24 w6 ink">Here's your planner</h2><p class="t15 ink2">Built from your answers. Uncheck anything that doesn't fit; change any of it later in Tasks › Organizer.</p></div>
-      ${checklist("Governing values", r.values, W.keepValues, "v")}
+      ${checklist("Values", r.values, W.keepValues, "v")}
       ${block("Compass", `<textarea id="setup-actas" class="org-ta actas" rows="2" data-grow="4" data-input="setup-actas" placeholder="I act as…" aria-label="Compass">${esc(r.actAs)}</textarea>`)}
       ${checklist("Weekly Compass roles", r.roles, W.keepRoles, "r")}
       ${block("Self-renewal keystone", !r.keystone ? '<p class="t15 muted">Nothing picked; you can add one later.</p>'
         : `<p class="t16 w6 ink">${esc(r.keystone)}</p>${toggle(`Add it as a weekly Big Rock and a repeating to-do: ${r.keystoneTask}`, W.addKeystone, "setup-flag", { k: "addKeystone" })}`)}
       ${block("90-day goal", `<textarea id="setup-goal" class="input org-ta goal" rows="1" data-grow="3" data-input="setup-goal" placeholder="One breakthrough in 90 days" aria-label="90-day goal">${esc(r.ninetyDay)}</textarea>
-        ${r.milestones.map((m, i) => `<div class="h top g8"><span class="t13 w6 muted org-wk">Week ${i + 1}</span><span class="t15 ink grow">${esc(m)}</span></div>`).join("")}
+        ${r.milestones.length ? '<p class="t13 w6 ink2">Weekly steps</p>' : ""}${r.milestones.map((m, i) => `<div class="h top g8"><span class="t13 w6 muted org-wk">Week ${i + 1}</span><span class="t15 ink grow">${esc(m)}</span></div>`).join("")}
         <p class="t13 muted" id="setup-goal-note" ${r.ninetyDay ? "" : "hidden"}>I'll speak up when your A tasks stop moving this forward.</p>`)}
       ${block("Suggested calendar blocks", `<p class="t13 muted">Off until you turn one on. Friday only adds the ones you pick.</p>
         ${r.traps.length ? warnLine(`Your traps: ${r.traps.join(", ")}`) : ""}
@@ -481,7 +482,7 @@
     return `<div class="v g16">
       <div class="v g8">${icon("checkmark.circle.fill", 'class="org-bigcheck"')}<h2 class="t24 w6 ink">You're set up${esc(F.withName())}</h2>
         <p class="t15 ink2">${esc(profileName ? `Started from the ${profileName} profile. Change anything later in the Organizer.` : "Built from your answers. Change anything later in the Organizer.")}</p></div>
-      ${block("What you have now", summaryRow("heart", `${d.values.length} governing value${d.values.length === 1 ? "" : "s"}`, d.values.slice(0, 4).map((v) => v.title).join(", "))
+      ${block("What you have now", summaryRow("heart", `${d.values.length} value${d.values.length === 1 ? "" : "s"}`, d.values.slice(0, 4).map((v) => v.title).join(", "))
         + summaryRow("person.2", `${d.roles.length} role${d.roles.length === 1 ? "" : "s"}`, d.roles.map((r) => r.name).join(", "))
         + (g ? summaryRow("flag", "Your goal", g.title) : "")
         + summaryRow("circle.grid.cross", `${rocks.length} Big Rock${rocks.length === 1 ? "" : "s"} this week`, rocks.slice(0, 3).map((r) => r.title).join(", ")), "g12")}
@@ -643,7 +644,7 @@
   // ================================================================ F.openOrganizer — OrganizerHubView + OrganizerModuleView
   const MODULES = [
     { key: "values", name: "Values & Mission", icon: "heart", why: "What matters most, your mission and your standing Compass. The top of the pyramid." },
-    { key: "goals", name: "Goals", icon: "flag", why: "Where you're headed: long-range goals (1 to 5 years) and the milestones that get you there. Tap any line to change it." },
+    { key: "goals", name: "Goals", icon: "flag", why: "Goals for the next 1–5 years, and the steps toward them." },
     { key: "roles", name: "Roles & Weekly Compass", icon: "person.2", get why() { return `The hats you wear and ${ahead() ? "next week's" : "this week's"} Big Rocks for each one.`; } },
     { key: "matrix", name: "Time Matrix", icon: "square.grid.2x2", why: "Sort work by urgent and important so Quadrant II gets your best time." },
     { key: "engine", name: "Task Engine", icon: "checklist", why: "How A-B-C priorities and the end-of-day marks work, and the rules you want." },
@@ -743,22 +744,24 @@
   const removable = (title, act, d) => `<div class="org-rrow"><span class="t16 ink grow wrap">${esc(title)}</span>
       <button type="button" class="btn icon org-trash" data-act="${act}" ${Object.entries(d).map(([k, v]) => `data-${k}="${esc(v)}"`).join(" ")} aria-label="${esc("Remove " + title)}">${icon("trash")}</button></div>`;
   /** AddField: FieldBox + "Add" (disabled while empty). Drafts survive redraws. */
+  // add-line drafts live with the Organizer sheet, or here when the Goals editor is shown on Tasks › Goals
+  const PAGE_DRAFTS = {}, drafts = () => (H ? H.drafts : PAGE_DRAFTS);
   const addField = (id, prompt, kind, d = {}) => {
-    const v = H.drafts[id] || "";
+    const v = drafts()[id] || "";
     return `<form class="org-add" data-form="org-add" data-kind="${kind}" ${Object.entries(d).map(([k, x]) => `data-${k}="${esc(x)}"`).join(" ")}>
       <input id="${id}" class="input org-fb" name="t" type="text" placeholder="${esc(prompt)}" aria-label="${esc(prompt)}" value="${esc(v)}" data-input="org-draft" autocomplete="off" enterkeyhint="done">
       <button type="submit" class="btn" ${v.trim() ? "" : "disabled"}>Add</button></form>`;
   };
-  F.onInput("org-draft", (el) => { H.drafts[el.id] = el.value; const b = el.form.querySelector("button"); b.disabled = !el.value.trim(); });
+  F.onInput("org-draft", (el) => { drafts()[el.id] = el.value; const b = el.form.querySelector("button"); b.disabled = !el.value.trim(); });
   F.onSubmit("org-add", async (fd, form) => {
     const t = (fd.t || "").trim(); if (!t) return;
     const k = form.dataset.kind, id = form.querySelector("input").id;
-    H.drafts[id] = "";
+    drafts()[id] = "";
     form.querySelector("input").value = ""; form.querySelector("button").disabled = true;
     // never the same value or role twice (UAT D38, same rule as the app)
     if (k === "value") await save((p) => { if (!p.values.some((v) => (v.title || "").toLowerCase() === t.toLowerCase())) p.values.push({ id: F.uuid(), title: t, detail: "" }); });
     if (k === "goal") await save((p) => p.longGoals.push({ id: F.uuid(), title: t, target: "", done: false }));
-    if (k === "mile") await save((p) => p.midGoals.push({ id: F.uuid(), title: t, target: "", done: false }));
+    if (k === "mile") await save((p) => p.midGoals.push({ id: F.uuid(), title: t, target: "", done: false, ...(form.dataset.parent ? { parentID: form.dataset.parent } : {}) }));
     if (k === "role") await save((p) => { if (!p.roles.some((r) => (r.name || "").toLowerCase() === t.toLowerCase())) p.roles.push({ id: F.uuid(), name: t }); });
     if (k === "rock") await save((p) => updWeek(p, PW(), (w) => w.rocks.push({ id: F.uuid(), roleID: form.dataset.role, title: t, done: false, scheduled: false })));
     hDraw();
@@ -771,7 +774,7 @@
     const p = data();
     return section("Mission", `<textarea id="org-mission" class="input org-fb" rows="2" data-grow="6" data-change="org-field" data-f="mission" placeholder="e.g. I take care of my family, do work I'm proud of, and keep growing." aria-label="Mission">${esc(p.mission)}</textarea>`,
         "A sentence or two about who you want to be, built from your values.")
-      + section("Governing values", (p.values.length ? "" : '<p class="t15 muted">None yet. Add one, or tap an idea below.</p>')
+      + section("Values", (p.values.length ? "" : '<p class="t15 muted">None yet. Add one, or tap an idea below.</p>')
         + p.values.map((v) => `<div class="org-rrow top"><div class="v g4 grow">
             <textarea id="org-v-${v.id}" class="input org-fb w6" rows="1" data-grow="3" placeholder="Value" aria-label="Value" data-change="org-gf" data-path="values.${v.id}.title">${esc(v.title)}</textarea>
             <input id="org-vd-${v.id}" class="input org-fb ink2" value="${esc(v.detail || "")}" placeholder="What it means to you" aria-label="What it means to you" data-change="org-gf" data-path="values.${v.id}.detail" autocomplete="off"></div>
@@ -790,24 +793,31 @@
     const row = (g, coll) => {
       const mile = coll === "midGoals", parent = p.longGoals.find((x) => x.id === g.parentID), vn = p.values.find((v) => v.id === g.valueID)?.title || "";
       const opts = mile ? p.longGoals.map((x) => [x.id, x.title]) : p.values.map((v) => [v.id, v.title]);
-      const cur = mile ? g.parentID : g.valueID, label = mile ? (parent ? `Toward: ${parent.title}` : "Link to a goal") : (vn ? `Serves: ${vn}` : "Link to a value");
+      const cur = mile ? g.parentID : g.valueID, label = mile ? (parent ? "Change goal ▾" : "Choose a goal ▾") : (vn ? `Serves: ${vn}` : "Link to a value");
+      const ninety = mile && p.profile?.needleGoalID === g.id ? ui.tag("90-day goal") : "";
       return `<div class="v g8 org-goal">
         <div class="h g8 top">${ui.check(!!g.done, "org-g-done", { id: g.id, coll }, g.title)}
           <textarea id="org-g-${g.id}" class="input org-fb grow w6 ${g.done ? "strike muted" : ""}" rows="1" data-grow="4" placeholder="${mile ? "Milestone" : "Goal"}" aria-label="${mile ? "Milestone" : "Goal"}" data-change="org-gf" data-path="${coll}.${g.id}.title">${esc(g.title)}</textarea>
           <button type="button" class="btn icon org-trash" data-act="org-del-g" data-id="${g.id}" data-coll="${coll}" aria-label="${esc("Delete " + g.title)}">${icon("trash")}</button></div>
-        <div class="flow g8 org-goal-meta">
+        <div class="flow g8 org-goal-meta">${ninety}
           <label class="org-menu">${ui.tag(label)}<select data-change="org-g-link" data-id="${g.id}" data-coll="${coll}" aria-label="${esc(label)}">
             <option value="__unlink" ${cur ? "" : "selected"}>None</option>
             ${opts.length ? "" : `<option disabled>${mile ? "Add a long-range goal first" : "Add a value first"}</option>`}
             ${opts.map(([id, t]) => `<option value="${id}" ${id === cur ? "selected" : ""}>${esc(t)}</option>`).join("")}
 </select></label>
-          <input id="org-gt-${g.id}" ${mile ? 'type="date"' : ""} class="input org-fb org-when" value="${esc(mile ? F.goalDate.toISO(g.target) : g.target || "")}" ${mile ? "" : 'inputmode="numeric" pattern="[0-9]{4}"'} placeholder="${mile ? "By when" : "Target year"}" aria-label="${mile ? "By when" : "Target year"}" data-change="org-gf" data-path="${coll}.${g.id}.target" autocomplete="off"></div></div>`;
+          ${mile ? `<input id="org-gt-${g.id}" type="date" class="input org-fb org-when" value="${esc(F.goalDate.toISO(g.target))}" placeholder="Add date" aria-label="By when" data-change="org-gf" data-path="${coll}.${g.id}.target" autocomplete="off">`
+            : `<select id="org-gt-${g.id}" class="input org-fb org-when" aria-label="Target year" data-change="org-gf" data-path="${coll}.${g.id}.target">
+                <option value="" ${g.target ? "" : "selected"}>Add year</option>
+                ${(() => { const y0 = new Date().getFullYear(), ys = Array.from({ length: 16 }, (_, k) => String(y0 + k)); if (g.target && !ys.includes(String(g.target))) ys.unshift(String(g.target));
+                  return ys.map((y) => `<option value="${y}" ${String(g.target) === y ? "selected" : ""}>${y}</option>`).join(""); })()}</select>`}</div></div>`;
     };
     return section("Long-range goals", (p.longGoals.length ? "" : '<p class="t15 muted">None yet. Add your first goal below.</p>')
         + p.longGoals.map((g) => row(g, "longGoals")).join("") + addField("org-add-goal", "Add a goal", "goal"),
         "One to five years out. Tap a goal to change its words; link it to the value it serves.")
-      + section("Milestones", (p.midGoals.length ? "" : '<p class="t15 muted">None yet. Add a milestone below.</p>')
-        + F.groupMilestones(p, (g) => row(g, "midGoals"), (t) => `<div role="heading" aria-level="4">${ui.label2(t)}</div>`) + addField("org-add-mile", "Add a milestone", "mile"),
+      // every goal is a group, even with no milestones yet, with its own add line (Goals spec 12-19, same as the app)
+      + section("Milestones", F.groupMilestones(p, (g) => row(g, "midGoals"), (t) => `<div role="heading" aria-level="4">${ui.label2(t)}</div>`,
+          (lg, n) => (n ? "" : '<p class="t15 muted">No milestones yet.</p>') + addField("org-add-mile-" + lg.id, "Add a milestone", "mile", { parent: lg.id }))
+        + (p.longGoals.length ? "" : (p.midGoals.length ? "" : '<p class="t15 muted">No milestones yet.</p>') + addField("org-add-mile", "Add a milestone", "mile")),
         "Steps this year, quarter or month toward a goal. Check one off when it's done.");
   }
   // Target year keeps digits as they are typed: maxlength counted refused letters too, so "20x2a8" became "202"
@@ -817,7 +827,7 @@
     const v = el.value.replace(/\D/g, "").slice(0, 4); if (v !== el.value) el.value = v; });
   F.onChange("org-gf", (el) => { const [coll, id, f] = el.dataset.path.split(".");
     if (f === "title" && !el.value.trim()) { el.value = data()[coll]?.find((y) => y.id === id)?.title || ""; return; }   // never blank (QA 12-12 #9)
-    const val = el.type === "date" ? F.goalDate.fromISO(el.value) : f === "target" ? (el.value = el.value.replace(/\D/g, "").slice(0, 4)) : el.value; save((p) => { const x = p[coll].find((y) => y.id === id); if (x) x[f] = val; }); });
+    const val = el.type === "date" ? F.goalDate.fromISO(el.value) : f === "target" ? (el.tagName === "SELECT" ? el.value : (el.value = el.value.replace(/\D/g, "").slice(0, 4))) : el.value; save((p) => { const x = p[coll].find((y) => y.id === id); if (x) x[f] = val; }); });
   F.on("org-g-done", (el) => save((p) => { const x = p[el.dataset.coll].find((y) => y.id === el.dataset.id); if (x) x.done = !x.done; }).then(() => hDraw()));
   F.on("org-del-g", async (el) => {
     const coll = el.dataset.coll;
@@ -1018,5 +1028,6 @@
   });
 
   // for QA / other screens
-  F.organizer = { build, taskPhrase, timeIn, bufferStart, PRESETS, QUESTIONS, isSetUp: () => isSetUp() || F.prefs().plannerSetupDone === "1" };
+  F.organizer = { build, taskPhrase, timeIn, bufferStart, PRESETS, QUESTIONS, isSetUp: () => isSetUp() || F.prefs().plannerSetupDone === "1",
+    goalsModule: () => goalsModule(), autosize: (root) => autosize(root) };   // Tasks › Goals shows the same editor (Goals spec 12-19)
 })();

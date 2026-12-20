@@ -148,3 +148,14 @@
 .mg-day.sel .mg-n { font-weight: 700; color: #0055C4; }
 .mg-day.today .mg-n { background: var(--action); color: #fff; font-weight: 700; }
 .mg-day:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+
+/* drag an event: grab handle on the bottom edge, lifted while dragging, live time label */
+.tg-ev.dr { touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.tg-grip { position: absolute; left: 50%; bottom: 3px; width: 26px; height: 4px; margin-left: -13px; border-radius: 2px; background: var(--ink2, #4a4458); opacity: .45; cursor: ns-resize; }
+.tg-ev.dr::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 10px; cursor: ns-resize; }
+.tg-ev.dragging { z-index: 20; overflow: visible; box-shadow: 0 8px 20px rgba(30, 20, 60, .22); cursor: grabbing; transition: none; filter: none; }
+.tg-dlabel { position: absolute; left: 50%; top: -24px; transform: translateX(-50%); white-space: nowrap; padding: 2px 8px; border-radius: 999px;
+  background: var(--ink, #1c1530); color: #fff; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; }
+.tg-dlabel.end { left: auto; right: 0; transform: none; }
+.tg-dlabel.start { left: 0; transform: none; }
+@media (prefers-reduced-motion: reduce) { .tg-ev.dragging { box-shadow: none; } }

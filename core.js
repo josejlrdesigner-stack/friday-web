@@ -1050,12 +1050,14 @@ F.pruneLinksLater = () => setTimeout(() => {
 }, 30000);
 /** "1 milestone", "2 milestones": every count reads right (usability re-test m13). */
 F.plural = (n, w, many) => `${n} ${n === 1 ? w : (many || w + "s")}`;
-F.groupMilestones = (p, render, head) => {
+/** Milestones under their goals. With `tail`, every goal is a group even with none yet (the editor: tail adds the add line). */
+F.groupMilestones = (p, render, head, tail) => {
   const ids = new Set((p.longGoals || []).map((g) => g.id)), mids = p.midGoals || [];
   let out = "";
-  for (const lg of p.longGoals || []) { const kids = mids.filter((m) => m.parentID === lg.id); if (kids.length) out += head("Toward: " + lg.title) + kids.map(render).join(""); }
+  for (const lg of p.longGoals || []) { const kids = mids.filter((m) => m.parentID === lg.id);
+    if (kids.length || tail) out += head("Toward: " + (lg.title || "Untitled goal")) + kids.map(render).join("") + (tail ? tail(lg, kids.length) : ""); }
   const loose = mids.filter((m) => !m.parentID || !ids.has(m.parentID));
-  if (loose.length) out += (loose.length < mids.length ? head("Not linked to a goal yet") : "") + loose.map(render).join("");
+  if (loose.length) out += ((p.longGoals || []).length ? head("No goal yet") : "") + loose.map(render).join("");
   return out;
 };
 F.dayMarks = (date, presentIds = []) => {
