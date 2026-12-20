@@ -558,12 +558,20 @@
     F.toast(text, { undo: () => F.cmd("update_event", { itemID: ev.item, occurrenceStart: ns, allFuture: false, title: ev.title, start: ev.s, end: ev.e }) });
   }
   function dragBegin(st) {
-    st.on = true; st.el.classList.add("dragging");
+    st.on = true; st.el.classList.add("dragging", st.mode === "move" ? "moving" : "resizing");
+    document.body.classList.add(st.mode === "move" ? "ev-grabbing" : "ev-resizing");
+    // moving: the original stays, faded; a dashed ghost shows where it will land (same look as the app)
+    if (st.mode === "move") {
+      st.ghost = document.createElement("div"); st.ghost.className = "tg-ghost"; st.ghost.setAttribute("aria-hidden", "true");
+      st.ghost.style.cssText = `top:${st.el.style.top};height:${st.el.style.height};left:${st.el.style.left};width:${st.el.style.width}`;
+      st.ghost.innerHTML = `<span class="tg-gt">${esc(st.ev.title)}</span>`;
+      st.el.parentElement.appendChild(st.ghost);
+    }
     st.label = document.createElement("span"); st.label.className = "tg-dlabel"; st.label.setAttribute("aria-hidden", "true");
     // near a side of the grid, the label sits against that side instead of hanging out of the card
     const r = st.el.getBoundingClientRect(), g = st.el.closest(".tg-body").getBoundingClientRect();
     if (r.right > g.right - 60) st.label.classList.add("end"); else if (r.left < g.left + 110) st.label.classList.add("start");
-    st.el.appendChild(st.label); dragPaint(st, 0, 0);
+    (st.ghost || st.el).appendChild(st.label); dragPaint(st, 0, 0);
     navigator.vibrate?.(8);
   }
   function dragPaint(st, dx, dy) {
@@ -573,7 +581,7 @@
       dm = Math.min(Math.max(dm, -min0), 24 * 60 - len / 60 - min0);
       dd = colW ? Math.min(Math.max(Math.round(dx / colW), -ev.di), n - 1 - ev.di) : 0;
       st.ns = ev.s + dm * 60 + dd * 86400; st.ne = st.ns + len;
-      el.style.transform = `translate(${dd * colW}px, ${dm * H / 60}px)`;
+      (st.ghost || el).style.transform = `translate(${dd * colW}px, ${dm * H / 60}px)`;
     } else {
       st.ns = ev.s; st.ne = Math.min(Math.max(ev.e + dm * 60, ev.s + SNAP * 60), st.day0 + 86400);
       el.style.height = Math.max(20, (st.ne - ev.s) / 3600 * H - 2) + "px";
@@ -583,6 +591,8 @@
   function dragEnd(commit) {
     const st = DRG.st; DRG.st = null; if (!st) return;
     clearTimeout(st.timer);
+    document.body.classList.remove("ev-grabbing", "ev-resizing");
+    st.ghost?.remove();
     if (!st.on) return;
     DRG.block = true; setTimeout(() => { DRG.block = false; }, 350);   // the click that ends a drag doesn't open the event
     if (commit && (st.ns !== st.ev.s || st.ne !== st.ev.e)) commitMove(st.el, st.ns, st.ne).catch((e) => F.toast(F.friendly(e.message)));

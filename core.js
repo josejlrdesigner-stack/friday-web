@@ -129,6 +129,13 @@ const F = (() => {
     const r = await gh(`repos/${CONFIG.owner}/${CONFIG.syncRepo}`);
     if (r.status === 401) { S.creds = null; throw new Error("GitHub didn't accept that access key. Copy it again."); }
     if (!r.ok) { S.creds = null; throw new Error("That key can't see friday-sync. Check step 2."); }
+    // replacing an expired key: the password is also the data's passphrase, so it must open what's already synced
+    // BEFORE auth.json is rewritten (a different password here would lock him out of his own data)
+    S.password = f.p; S.dataKey = null; S.salt = null;
+    await load().catch(() => {});
+    if (S.error) { const m = S.error; S.creds = null; S.password = null; S.dataKey = null;
+      throw new Error(/expired-key/.test(m) ? "GitHub didn't accept that access key. Check steps 2 and 3."
+        : "Use the same password you already use for F.R.I.D.A.Y.; it also unlocks your synced data. Nothing was changed."); }
     const u = f.u.trim().toLowerCase(), salt = FCrypto.random(16);
     const key = await FCrypto.deriveKey(u + "\n" + f.p, salt, CONFIG.authIter);
     const sealed = JSON.parse(await FCrypto.seal(FCrypto.enc.encode(JSON.stringify(S.creds)), key, salt));
@@ -899,7 +906,7 @@ const F = (() => {
     render();
   }
   function friendly(e) {
-    return ({ "expired-key": "the GitHub access key expired or was removed. Run setup again on the website.", conflict: "another device saved at the same moment. Try again.",
+    return ({ "expired-key": "the GitHub access key expired or was removed. Sign out, then on the sign-in screen choose Replace the access key.", conflict: "another device saved at the same moment. Try again.",
               "wrong-password": "That username or password isn't right.", "not-set-up": "Sign-in isn't set up yet. Reload the page." })[e] || e;
   }
 
@@ -917,7 +924,8 @@ const F = (() => {
         <p class="err" role="alert">${esc(error)}</p>
         <button class="btn primary wide" type="submit">Sign in</button>
       </form>
-      <p class="t13 muted" style="text-align:center">The same username and password as F.R.I.D.A.Y. on your iPhone and iPad.</p>`);
+      <p class="t13 muted" style="text-align:center">The same username and password as F.R.I.D.A.Y. on your iPhone and iPad.</p>
+      <button type="button" class="btn link" data-act="auth-replace-key">GitHub access key expired? Replace the access key</button>`);
     $("[name=u]")?.focus();
   }
   function renderSetup() {
@@ -943,6 +951,8 @@ const F = (() => {
     catch (e) { S.creds = null; S.password = null; throw new Error(friendly(e.message)); }
   });
   onSubmit("setup", async (f) => { await setup(f); render(); });
+  // an expired or removed GitHub key: setup again (a new key, the same username and password re-seal it in auth.json)
+  on("auth-replace-key", () => renderSetup());
 
   async function boot() {
     $("#root").innerHTML = "";
