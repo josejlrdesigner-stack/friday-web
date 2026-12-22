@@ -795,7 +795,8 @@
       const opts = mile ? p.longGoals.map((x) => [x.id, x.title]) : p.values.map((v) => [v.id, v.title]);
       const cur = mile ? g.parentID : g.valueID, label = mile ? (parent ? "Change goal ▾" : "Choose a goal ▾") : (vn ? `Serves: ${vn}` : "Link to a value");
       // the 90-day goal is chosen from the milestones, as in the app (Make 90-day goal; owner 12-21)
-      const ninety = !mile ? "" : p.profile?.needleGoalID === g.id ? ui.tag("90-day goal")
+      const ninety = !mile ? "" : p.profile?.needleGoalID === g.id
+        ? `<span class="h g4">${ui.tag("90-day goal")}<button type="button" class="btn icon" data-act="org-g-ninety-off" aria-label="${esc("Remove " + g.title + " as my 90-day goal")}">${F.icon("xmark")}</button></span>`
         : `<button type="button" class="btn" data-act="org-g-ninety" data-id="${g.id}" aria-label="${esc("Make " + g.title + " my 90-day goal")}">Make 90-day goal</button>`;
       return `<div class="v g8 org-goal">
         <div class="h g8 top">${ui.check(!!g.done, "org-g-done", { id: g.id, coll }, g.title)}
@@ -838,6 +839,7 @@
   });
   // a new 90-day goal drops the old one's weekly-step list, same as GoalRow.setNinety in the app
   F.on("org-g-ninety", (el) => save((p) => { const pr = p.profile || (p.profile = {}); if (pr.needleGoalID !== el.dataset.id) pr.milestones = []; pr.needleGoalID = el.dataset.id; }).then(() => hDraw()));
+  F.on("org-g-ninety-off", () => save((p) => { if (p.profile) { delete p.profile.needleGoalID; p.profile.milestones = []; } }).then(() => hDraw()));
   F.onChange("org-g-link", (el) => save((p) => { const x = p[el.dataset.coll].find((y) => y.id === el.dataset.id); if (!x) return; const k = el.dataset.coll === "midGoals" ? "parentID" : "valueID"; if (el.value === "__unlink") delete x[k]; else x[k] = el.value; }).then(() => hDraw()));
   F.on("open-organizer", () => F.openOrganizer());
   F.on("org-compass", async () => { await F.editCompass?.(ahead() ? PW() : new Date()); hDraw(); });

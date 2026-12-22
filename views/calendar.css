@@ -57,6 +57,14 @@
 /* EventEditSheet */
 .evsheet .frow select.bare { color: var(--ink); }
 .evsheet .frow > .lbl { flex: none; }
+/* the value side sits on the right and a picker is as wide as its name, never cut to "Perso" (QA 12-22) */
+.evsheet .frow > select.bare, .evsheet .frow > .h, .evsheet .frow > .switch, .evsheet .frow > .btn { margin-left: auto; }
+.evsheet .frow select.bare { flex: none; width: auto; max-width: 100%; text-align: right; }
+.evsheet .frow .h > select.bare { flex: none; }
+/* the calendar picker sizes to its name in the page font (the select's own sizing used a narrower font) */
+.evsheet .selfit { display: inline-grid; flex: none; max-width: 100%; }
+.evsheet .selfit::before { content: attr(data-fit); grid-area: 1 / 1; visibility: hidden; white-space: nowrap; font-size: 16px; padding-right: 24px; overflow: hidden; }
+.evsheet .frow .selfit > select.bare { grid-area: 1 / 1; width: 100%; min-width: 100%; justify-self: stretch; }
 .evsheet .evdt { text-align: right; flex: 1; color: var(--ink); min-width: 0; }
 .evsheet .frow input:disabled, .evsheet .frow textarea:disabled, .evsheet .frow select:disabled { color: var(--muted); -webkit-text-fill-color: var(--muted); opacity: 1; }
 .evsheet .evlink { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--action); text-decoration: none; font-size: 16px; font-weight: 600; }

@@ -334,6 +334,8 @@ const F = (() => {
       const before = plannerIDs(p);
       mutate(p);
       assignRoleHues(p);
+      // a 90-day goal whose milestone is gone is no 90-day goal: cleared on save, same as the app (QA 12-22)
+      if (p.profile?.needleGoalID && !(p.midGoals || []).some((m) => m.id === p.profile.needleGoalID)) { delete p.profile.needleGoalID; p.profile.milestones = []; }
       // an emptied renewal line is dropped, never stored ({"Physical": ""}), same as the app
       for (const w of Object.values(p.weeks || {})) if (w && w.saw) for (const k of Object.keys(w.saw)) if (!String(w.saw[k] ?? "").trim()) delete w.saw[k];
       // what this edit removed is a real delete: record it so the apps' union merge keeps it gone (sync fix 11-19)

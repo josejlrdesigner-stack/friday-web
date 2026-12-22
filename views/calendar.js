@@ -175,7 +175,7 @@
       const cal = cals.find((c) => c.id === event.calendarID || c.title === event.calendar);
       Object.assign(d, { title: event.title || "", location: event.location || "", allDay: !!event.allDay, start: event.start, end: event.end,
         calendar: event.calendar || "", notes: event.notes || "", recurring: !!event.repeats, writable: cal ? cal.writable !== false : true,
-        url: event.url || "", alerts: [...(event.alerts || [])], alertsComplex: !!event.alertsComplex,
+        url: event.url || "", alerts: [...(event.alerts || [])].sort((a, b) => b - a), alertsComplex: !!event.alertsComplex,
         rep: event.repeatRule ? { ...NEVER, ...event.repeatRule } : (event.repeats ? { ...NEVER, freq: "daily", complex: true } : { ...NEVER }),
         invitees: event.invitees || [], organizer: event.organizer || "",
         // what this sheet showed, for the iPhone's "changed since?" check; `known` = the iPhone sent these fields (newer builds)
@@ -245,7 +245,7 @@
         <label class="frow"><span class="lbl">${rem ? "Date" : "Starts"}</span><input class="bare evdt" type="${type}" id="ev-start" data-change="ev-start" value="${dt(d.start)}" ${dis}></label>
         ${rem ? "" : `<label class="frow"><span class="lbl">Ends</span><input class="bare evdt" type="${type}" id="ev-end" data-change="ev-end" value="${dt(d.end)}" min="${dt(d.start)}" ${dis}></label>
         <label class="frow"><span class="lbl">Calendar</span>${readOnly ? `<span class="val">${esc(d.calendar)}</span>`
-          : `<span class="h g8"><span class="dot" style="background:${esc(curCal?.color || "#767E8A")}"></span><select class="bare" id="ev-cal" data-change="ev-cal">${calOpts.map((c) => `<option ${c.title === d.calendar ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></span>`}</label>`}
+          : `<span class="h g8"><span class="dot" style="background:${esc(curCal?.color || "#767E8A")}"></span><span class="selfit" data-fit="${esc(d.calendar)}"><select class="bare" id="ev-cal" data-change="ev-cal">${calOpts.map((c) => `<option ${c.title === d.calendar ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></span></span>`}</label>`}
       </div>${(() => { // a gentle heads-up, never a block (owner 12-12, same as the app)
         if (rem || d.allDay || readOnly || !(d.end > d.start)) return "";
         const tm = (x) => x.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -325,7 +325,8 @@
   F.onChange("ev-alert", (el) => {
     if (!ev) return; const i = +el.dataset.i, a = [...ev.d.alerts];
     if (el.value === "none") a.splice(i, 1); else a[i] = +el.value;
-    ev.d.alerts = [...new Set(a.filter((x) => x !== undefined))]; ev.d.alertsComplex = false; ev.api.update();
+    // closest to the start first, the same order the app shows and every reopen gives (QA 12-22)
+    ev.d.alerts = [...new Set(a.filter((x) => x !== undefined))].sort((x, y) => y - x); ev.d.alertsComplex = false; ev.api.update();
   });
   F.onInput("ev-field", (el) => {
     if (!ev) return;
