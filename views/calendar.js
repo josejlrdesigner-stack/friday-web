@@ -146,8 +146,11 @@
   const alertLabel = (o, allDay) => { const c = alertChoices(allDay).find(([x]) => Math.abs(x - o) < 1); if (c) return c[1];
     const m = Math.round(Math.abs(o) / 60), amt = m % 1440 === 0 ? `${m / 1440} day${m === 1440 ? "" : "s"}` : m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : `${m} minutes`;
     return o === 0 ? "At time of event" : `${amt} ${o < 0 ? "before" : "after"}`; };
-  const repTag = (r) => (!r || r.freq === "never" ? "never" : r.complex || r.endKind !== "never" ? "custom"
+  // a preset is HOW OFTEN; its end has its own End Repeat row (owner 12-22: it repeated forever)
+  const repTag = (r) => (!r || r.freq === "never" ? "never" : r.complex ? "custom"
     : r.interval === 1 ? r.freq : r.freq === "weekly" && r.interval === 2 ? "weekly2" : "custom");
+  const oneMonthAfter = (d) => { const x = new Date(d); x.setMonth(x.getMonth() + 1); return x; };
+  const endOfDay = (d) => { const x = new Date(d); x.setHours(23, 59, 0, 0); return x; };
   const sameRep = (a, b) => { a = a || NEVER; b = b || NEVER; if (a.freq === "never" || b.freq === "never") return a.freq === b.freq;
     return a.freq === b.freq && a.interval === b.interval && a.endKind === b.endKind && (a.endKind !== "count" || a.count === b.count)
       && (a.endKind !== "date" || Math.abs((a.endDate || 0) - (b.endDate || 0)) < 86400) && !!a.complex === !!b.complex; };
@@ -202,7 +205,7 @@
       d.calendar = (writableCals.find((c) => F.firstName() && c.title === F.firstName()) || writableCals[0] || { title: "" }).title;
     }
     const readOnly = !!event && !d.writable;
-    ev = { event, d, readOnly, opts, busy: false };
+    ev = { event, d, readOnly, opts, busy: false, rep0: { ...d.rep } };
     const canSave = () => !!d.title.trim();
     const api = F.sheet({
       id: "event",
@@ -284,14 +287,15 @@
         ${choices.map(([o, l]) => `<option value="${o}" ${cur !== undefined && Math.abs(o - cur) < 1 ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`; };
     const custom = tag === "custom" && !d.rep.complex;
     const unit = { daily: "day", weekly: "week", monthly: "month", yearly: "year" };
-    const endISO = d.rep.endDate ? D.key(new Date(d.rep.endDate * 1000)) : D.key(new Date(d.start.getTime() + 30 * 86400000));
+    const endISO = D.key(d.rep.endDate ? new Date(d.rep.endDate * 1000) : oneMonthAfter(d.start));
+    const showEnd = d.rep.freq !== "never" && !d.rep.complex;
     return `<div class="fsec"><div class="fgroup">
       <label class="frow"><span class="lbl">Repeat</span><select class="bare" data-change="ev-repeat" aria-label="Repeat" ${dis}>
         ${REPEATS.map(([k, l]) => `<option value="${k}" ${k === tag ? "selected" : ""}>${esc(k === "custom" && d.rep.complex ? "Custom (kept as set in Calendar)" : l)}</option>`).join("")}</select></label>
       ${custom ? `<label class="frow"><span class="lbl">Every</span><span class="h g8"><input class="bare" type="number" min="1" max="999" inputmode="numeric" data-change="ev-rep-n" value="${d.rep.interval}" aria-label="Repeat every" style="width:4em" ${dis}>
-          <select class="bare" data-change="ev-rep-unit" aria-label="Repeat unit" ${dis}>${Object.entries(unit).map(([f, u]) => `<option value="${f}" ${f === d.rep.freq ? "selected" : ""}>${u}${d.rep.interval === 1 ? "" : "s"}</option>`).join("")}</select></span></label>
-        <label class="frow"><span class="lbl">End repeat</span><select class="bare" data-change="ev-rep-end" aria-label="End repeat" ${dis}>
-          ${[["never", "Never"], ["date", "On date"], ["count", "After"]].map(([k, l]) => `<option value="${k}" ${k === d.rep.endKind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          <select class="bare" data-change="ev-rep-unit" aria-label="Repeat unit" ${dis}>${Object.entries(unit).map(([f, u]) => `<option value="${f}" ${f === d.rep.freq ? "selected" : ""}>${u}${d.rep.interval === 1 ? "" : "s"}</option>`).join("")}</select></span></label>` : ""}
+      ${showEnd ? `<label class="frow"><span class="lbl">End repeat</span><select class="bare" data-change="ev-rep-end" aria-label="End repeat" ${dis}>
+          ${[["never", "Never"], ["date", "On date"], ["count", "After a number of times"]].map(([k, l]) => `<option value="${k}" ${k === d.rep.endKind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         ${d.rep.endKind === "date" ? `<label class="frow"><span class="lbl">End date</span><input class="bare evdt" type="date" data-change="ev-rep-date" value="${endISO}" min="${D.key(d.start)}" ${dis}></label>` : ""}
         ${d.rep.endKind === "count" ? `<label class="frow"><span class="lbl">Times</span><input class="bare" type="number" min="1" max="999" inputmode="numeric" data-change="ev-rep-count" value="${d.rep.count}" aria-label="Number of times" style="width:4em" ${dis}></label>` : ""}` : ""}
       ${alertSel(0)}${d.alerts.length ? alertSel(1) : ""}
@@ -312,14 +316,15 @@
     if (!ev) return; const v = el.value, r = ev.d.rep;
     if (v === "never") ev.d.rep = { ...NEVER };
     else if (v === "custom") ev.d.rep = r.freq === "never" || r.complex ? { ...NEVER, freq: "weekly" } : { ...r, complex: false };
-    else ev.d.rep = { ...NEVER, freq: v === "weekly2" ? "weekly" : v, interval: v === "weekly2" ? 2 : 1 };
+    else ev.d.rep = { ...NEVER, freq: v === "weekly2" ? "weekly" : v, interval: v === "weekly2" ? 2 : 1,
+      ...(r.freq !== "never" && !r.complex ? { endKind: r.endKind, endDate: r.endDate, count: r.count } : {}) };   // the end stays
     ev.d.repCustom = v === "custom";      // the interval / end rows stay open while he sets them
     ev.api.update();
   });
   F.onChange("ev-rep-n", (el) => { if (!ev) return; ev.d.rep = { ...ev.d.rep, interval: Math.max(1, Math.min(999, parseInt(el.value, 10) || 1)) }; ev.api.update(); });
   F.onChange("ev-rep-unit", (el) => { if (!ev) return; ev.d.rep = { ...ev.d.rep, freq: el.value }; ev.api.update(); });
   F.onChange("ev-rep-end", (el) => { if (!ev) return; const k = el.value;
-    ev.d.rep = { ...ev.d.rep, endKind: k, endDate: k === "date" ? (ev.d.rep.endDate || Math.round((ev.d.start.getTime() + 30 * 86400000) / 1000)) : null }; ev.api.update(); });
+    ev.d.rep = { ...ev.d.rep, endKind: k, endDate: k === "date" ? (ev.d.rep.endDate || Math.round(endOfDay(oneMonthAfter(ev.d.start)).getTime() / 1000)) : null }; ev.api.update(); });
   F.onChange("ev-rep-date", (el) => { if (!ev || !el.value) return; ev.d.rep = { ...ev.d.rep, endDate: Math.round(new Date(el.value + "T23:59").getTime() / 1000) }; ev.api.update(); });
   F.onChange("ev-rep-count", (el) => { if (!ev) return; ev.d.rep = { ...ev.d.rep, count: Math.max(1, Math.min(999, parseInt(el.value, 10) || 1)) }; ev.api.update(); });
   F.onChange("ev-alert", (el) => {
@@ -363,7 +368,9 @@
   F.on("ev-save", async () => {
     if (!ev || !ev.d.title.trim()) return;
     if (ev.d.recurring && ev.event) {
-      const v = await F.alert({ title: "This is a repeating event", buttons: [{ label: "Save for this event only", value: "one" }, { label: "Save for all future events", value: "all" }, { label: "Cancel", kind: "cancel" }] });
+      // a changed Repeat or End repeat changes the series from here on: no "this event only" (QA 12-22, as the app)
+      const repChanged = !sameRep(ev.d.rep, ev.rep0);
+      const v = await F.alert({ title: "This is a repeating event", buttons: [...(repChanged ? [] : [{ label: "Save for this event only", value: "one" }]), { label: "Save for all future events", value: "all" }, { label: "Cancel", kind: "cancel" }] });
       if (!v) return;
       return save(v === "all");
     }
