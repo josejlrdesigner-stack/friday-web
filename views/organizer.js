@@ -794,7 +794,9 @@
       const mile = coll === "midGoals", parent = p.longGoals.find((x) => x.id === g.parentID), vn = p.values.find((v) => v.id === g.valueID)?.title || "";
       const opts = mile ? p.longGoals.map((x) => [x.id, x.title]) : p.values.map((v) => [v.id, v.title]);
       const cur = mile ? g.parentID : g.valueID, label = mile ? (parent ? "Change goal ▾" : "Choose a goal ▾") : (vn ? `Serves: ${vn}` : "Link to a value");
-      const ninety = mile && p.profile?.needleGoalID === g.id ? ui.tag("90-day goal") : "";
+      // the 90-day goal is chosen from the milestones, as in the app (Make 90-day goal; owner 12-21)
+      const ninety = !mile ? "" : p.profile?.needleGoalID === g.id ? ui.tag("90-day goal")
+        : `<button type="button" class="btn" data-act="org-g-ninety" data-id="${g.id}" aria-label="${esc("Make " + g.title + " my 90-day goal")}">Make 90-day goal</button>`;
       return `<div class="v g8 org-goal">
         <div class="h g8 top">${ui.check(!!g.done, "org-g-done", { id: g.id, coll }, g.title)}
           <textarea id="org-g-${g.id}" class="input org-fb grow w6 ${g.done ? "strike muted" : ""}" rows="1" data-grow="4" placeholder="${mile ? "Milestone" : "Goal"}" aria-label="${mile ? "Milestone" : "Goal"}" data-change="org-gf" data-path="${coll}.${g.id}.title">${esc(g.title)}</textarea>
@@ -834,6 +836,8 @@
     if (!(await F.confirmDelete(data()[coll].find((x) => x.id === el.dataset.id)?.title))) return;
     return removeWithUndo(el, coll, el.dataset.id, (g) => (coll === "midGoals" ? `Deleted the milestone “${g.title}”` : `Deleted the goal “${g.title}”`));
   });
+  // a new 90-day goal drops the old one's weekly-step list, same as GoalRow.setNinety in the app
+  F.on("org-g-ninety", (el) => save((p) => { const pr = p.profile || (p.profile = {}); if (pr.needleGoalID !== el.dataset.id) pr.milestones = []; pr.needleGoalID = el.dataset.id; }).then(() => hDraw()));
   F.onChange("org-g-link", (el) => save((p) => { const x = p[el.dataset.coll].find((y) => y.id === el.dataset.id); if (!x) return; const k = el.dataset.coll === "midGoals" ? "parentID" : "valueID"; if (el.value === "__unlink") delete x[k]; else x[k] = el.value; }).then(() => hDraw()));
   F.on("open-organizer", () => F.openOrganizer());
   F.on("org-compass", async () => { await F.editCompass?.(ahead() ? PW() : new Date()); hDraw(); });

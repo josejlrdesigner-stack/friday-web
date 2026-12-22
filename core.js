@@ -272,10 +272,13 @@ const F = (() => {
     const s = snap(); if (!s) return [];
     let list = (s.events || []).map((e) => ({ ...e, start: D.fromEpoch(e.start), end: D.fromEpoch(e.end) }));
     for (const c of queue()) {
-      if (c.kind === "add_event") list.push({ id: c.id, itemID: c.id, title: c.title, start: D.fromEpoch(c.start), end: D.fromEpoch(c.end), allDay: !!c.allDay, location: c.location || "", calendar: c.calendar || "", notes: c.notes || "", pending: true });
+      // a Reminder from the event editor is a to-do, not an event (it shows in Tasks once the iPhone adds it)
+      if (c.kind === "add_event" && c.kindOf !== "reminder") list.push({ id: c.id, itemID: c.id, title: c.title, start: D.fromEpoch(c.start), end: D.fromEpoch(c.end), allDay: !!c.allDay, location: c.location || "", calendar: c.calendar || "", notes: c.notes || "",
+        url: c.url || "", alerts: c.alerts || [], repeatRule: c.repeat || null, repeats: !!c.repeat, pending: true });
       if (c.kind === "delete_event") list = list.filter((e) => !(e.itemID === c.itemID && (c.allFuture ? e.start.getTime() / 1000 >= c.occurrenceStart - 1 : Math.abs(e.start.getTime() / 1000 - c.occurrenceStart) < 2)));
       if (c.kind === "update_event") list = list.map((e) => (e.itemID === c.itemID && Math.abs(e.start.getTime() / 1000 - c.occurrenceStart) < 2)
-        ? { ...e, title: c.title ?? e.title, start: c.start ? D.fromEpoch(c.start) : e.start, end: c.end ? D.fromEpoch(c.end) : e.end, allDay: c.allDay ?? e.allDay, location: c.location ?? e.location, notes: c.notes ?? e.notes, pending: true } : e);
+        ? { ...e, title: c.title ?? e.title, start: c.start ? D.fromEpoch(c.start) : e.start, end: c.end ? D.fromEpoch(c.end) : e.end, allDay: c.allDay ?? e.allDay, location: c.location ?? e.location, notes: c.notes ?? e.notes,
+          url: c.url ?? e.url, alerts: c.alerts ?? e.alerts, repeatRule: c.repeat ?? e.repeatRule, repeats: c.repeat ? c.repeat.freq !== "never" : e.repeats, pending: true } : e);
     }
     const hidden = new Set(prefsHiddenCalendars());
     return list.filter((e) => !e.calendarID || !hidden.has(e.calendarID)).sort((a, b) => a.start - b.start);

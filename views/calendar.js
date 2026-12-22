@@ -136,17 +136,50 @@
   // ------------------------------------------------------------ EventEditSheet
   const localDT = (d) => `${D.key(d)}T${D.hhmm(d)}`;
   const parseDT = (v, allDay) => (v ? new Date(allDay ? v.slice(0, 10) + "T00:00" : v) : null);
+  // Apple Calendar's popover fields (owner 12-21), the same choices as the app (EventDetails.swift)
+  const ALERTS_TIMED = [[0, "At time of event"], [-300, "5 minutes before"], [-600, "10 minutes before"], [-900, "15 minutes before"],
+    [-1800, "30 minutes before"], [-3600, "1 hour before"], [-7200, "2 hours before"], [-86400, "1 day before"], [-172800, "2 days before"]];
+  const ALERTS_ALLDAY = [[32400, "On day of event (9 AM)"], [-54000, "1 day before (9 AM)"], [-140400, "2 days before (9 AM)"], [-572400, "1 week before (9 AM)"]];
+  const REPEATS = [["never", "Never"], ["daily", "Every Day"], ["weekly", "Every Week"], ["weekly2", "Every 2 Weeks"], ["monthly", "Every Month"], ["yearly", "Every Year"], ["custom", "Custom"]];
+  const NEVER = { freq: "never", interval: 1, endKind: "never", endDate: null, count: 10, complex: false };
+  const alertChoices = (allDay) => (allDay ? ALERTS_ALLDAY : ALERTS_TIMED);
+  const alertLabel = (o, allDay) => { const c = alertChoices(allDay).find(([x]) => Math.abs(x - o) < 1); if (c) return c[1];
+    const m = Math.round(Math.abs(o) / 60), amt = m % 1440 === 0 ? `${m / 1440} day${m === 1440 ? "" : "s"}` : m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : `${m} minutes`;
+    return o === 0 ? "At time of event" : `${amt} ${o < 0 ? "before" : "after"}`; };
+  const repTag = (r) => (!r || r.freq === "never" ? "never" : r.complex || r.endKind !== "never" ? "custom"
+    : r.interval === 1 ? r.freq : r.freq === "weekly" && r.interval === 2 ? "weekly2" : "custom");
+  const sameRep = (a, b) => { a = a || NEVER; b = b || NEVER; if (a.freq === "never" || b.freq === "never") return a.freq === b.freq;
+    return a.freq === b.freq && a.interval === b.interval && a.endKind === b.endKind && (a.endKind !== "count" || a.count === b.count)
+      && (a.endKind !== "date" || Math.abs((a.endDate || 0) - (b.endDate || 0)) < 86400) && !!a.complex === !!b.complex; };
+  const sameAlerts = (a, b) => JSON.stringify([...(a || [])].sort((x, y) => x - y)) === JSON.stringify([...(b || [])].sort((x, y) => x - y));
+  /** The video service a link belongs to, or "" (FaceTime, Zoom, Meet, Teams, Webex), same as the app's VideoLink. */
+  function videoService(u) {
+    const h = (() => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } })();
+    if (!h) return "";
+    if (h.endsWith("facetime.apple.com")) return "FaceTime";
+    if (h.endsWith("zoom.us") || h.endsWith("zoom.com")) return "Zoom";
+    if (h === "meet.google.com") return "Google Meet";
+    if (h.endsWith("teams.microsoft.com") || h.endsWith("teams.live.com")) return "Microsoft Teams";
+    if (h.endsWith("webex.com")) return "Webex";
+    return "";
+  }
   let ev = null;   // the open sheet's state
   F.calendarOpenSheet = () => ev;
 
   function openEventEdit(event, opts = {}) {
     const cals = F.calendars();
     const writableCals = cals.filter((c) => c.writable !== false && !F.prefsHiddenCalendars().includes(c.id));
-    const d = { title: "", location: "", allDay: false, start: new Date(), end: new Date(), calendar: "", notes: "", recurring: false, writable: true, links: [] };
+    const d = { title: "", location: "", allDay: false, start: new Date(), end: new Date(), calendar: "", notes: "", recurring: false, writable: true, links: [],
+      kind: "event", url: "", alerts: [...ALERTS_TIMED.filter(([o]) => o === -900).map(([o]) => o)], alertsComplex: false, rep: { ...NEVER }, invitees: [], organizer: "" };
     if (event) {
       const cal = cals.find((c) => c.id === event.calendarID || c.title === event.calendar);
       Object.assign(d, { title: event.title || "", location: event.location || "", allDay: !!event.allDay, start: event.start, end: event.end,
-        calendar: event.calendar || "", notes: event.notes || "", recurring: !!event.repeats, writable: cal ? cal.writable !== false : true });
+        calendar: event.calendar || "", notes: event.notes || "", recurring: !!event.repeats, writable: cal ? cal.writable !== false : true,
+        url: event.url || "", alerts: [...(event.alerts || [])], alertsComplex: !!event.alertsComplex,
+        rep: event.repeatRule ? { ...NEVER, ...event.repeatRule } : (event.repeats ? { ...NEVER, freq: "daily", complex: true } : { ...NEVER }),
+        invitees: event.invitees || [], organizer: event.organizer || "",
+        // what this sheet showed, for the iPhone's "changed since?" check; `known` = the iPhone sent these fields (newer builds)
+        base: { url: event.url || "", alerts: [...(event.alerts || [])], rep: event.repeatRule ? { ...NEVER, ...event.repeatRule } : null, known: event.alerts !== undefined } });
       const text = [d.notes, d.location].join("\n");
       d.links = [...new Set(text.match(/https?:\/\/[^\s<>"')]+/gi) || [])].slice(0, 8);
     } else {
@@ -173,7 +206,7 @@
     const canSave = () => !!d.title.trim();
     const api = F.sheet({
       id: "event",
-      title: readOnly ? "Event" : event ? "Edit event" : "New event",
+      title: () => (readOnly ? "Event" : event ? "Edit event" : ev?.d.kind === "reminder" ? "New reminder" : "New event"),
       leading: readOnly ? null : { label: "Cancel", act: "sheet-close" },
       trailing: () => (readOnly ? { label: "Done", act: "sheet-close" } : { label: event ? "Save" : "Add", act: "ev-save", disabled: !canSave(), busy: ev?.busy }),
       body: () => eventBody(),
@@ -181,8 +214,8 @@
     });
     ev.api = api;
     // Esc with something typed asks first (same Keep/Discard as Compose); Cancel just closes
-    const start0 = { title: d.title, location: d.location, notes: d.notes };
-    api.guard = { dirty: () => !readOnly && ["title", "location", "notes"].some((k) => d[k] !== start0[k]),
+    const start0 = { title: d.title, location: d.location, notes: d.notes, url: d.url, alerts: [...d.alerts], rep: { ...d.rep } };
+    api.guard = { dirty: () => !readOnly && (["title", "location", "notes", "url"].some((k) => d[k] !== start0[k]) || !sameAlerts(d.alerts, start0.alerts) || !sameRep(d.rep, start0.rep)),
       title: "Discard changes?", message: "You changed this but haven't saved it.", leave: "Discard changes", stay: "Keep editing",
       save: "Save changes", onSave: () => { const b = api.el.querySelector('.sheetbar [data-act="ev-save"]'); if (b && !b.disabled) b.click(); } };
     setTimeout(() => api.el.querySelector("#ev-title")?.focus(), 30);
@@ -192,6 +225,7 @@
   function eventBody() {
     const { d, readOnly, event } = ev;
     const dis = readOnly ? "disabled" : "";
+    const rem = !event && d.kind === "reminder";
     const cals = F.calendars().filter((c) => c.writable !== false && !F.prefsHiddenCalendars().includes(c.id));
     const calOpts = cals.some((c) => c.title === d.calendar) ? cals : [{ title: d.calendar, color: "#767E8A" }, ...cals];
     const dt = (v) => (d.allDay ? D.key(v) : localDT(v));
@@ -199,31 +233,100 @@
     const curCal = calOpts.find((c) => c.title === d.calendar);
     return `<div class="narrow form evsheet">
       ${readOnly ? `<div class="fsec"><div class="fgroup"><div class="frow"><span class="h g8 top t15 ink2" style="padding:8px 0">${F.icon("lock", 'class="wi"')}<span>This calendar is read-only (holidays, birthdays and subscribed calendars can't be changed here).</span></span></div></div></div>` : ""}
+      ${event ? "" : `<div class="fsec">${ui.seg("ev-kind", [["event", "Event"], ["reminder", "Reminder"]], d.kind).replace('class="seg"', 'class="seg fit" aria-label="Add an event or a reminder"')}
+        ${rem ? '<p class="ffoot">A reminder goes to your to-do list with this date. It doesn\'t block time on your calendar.</p>' : ""}</div>`}
       <div class="fsec"><div class="fgroup">
         <div class="frow"><input class="bare" id="ev-title" data-input="ev-field" data-k="title" placeholder="Title" aria-label="Title" value="${esc(d.title)}" ${dis}></div>
-        <div class="frow"><input class="bare" id="ev-loc" data-input="ev-field" data-k="location" placeholder="Location" aria-label="Location" value="${esc(d.location)}" ${dis}></div>
+        ${rem ? "" : `<div class="frow"><input class="bare" id="ev-loc" data-input="ev-field" data-k="location" placeholder="Location" aria-label="Location" value="${esc(d.location)}" ${dis}></div>`}
+        ${rem ? "" : videoRow(d, readOnly)}
       </div></div>
       <div class="fsec"><div class="fgroup">
         <label class="frow"><span class="lbl">All day</span><span class="switch"><input type="checkbox" role="switch" id="ev-allday" data-change="ev-allday" ${d.allDay ? "checked" : ""} ${dis}></span></label>
-        <label class="frow"><span class="lbl">Starts</span><input class="bare evdt" type="${type}" id="ev-start" data-change="ev-start" value="${dt(d.start)}" ${dis}></label>
-        <label class="frow"><span class="lbl">Ends</span><input class="bare evdt" type="${type}" id="ev-end" data-change="ev-end" value="${dt(d.end)}" min="${dt(d.start)}" ${dis}></label>
+        <label class="frow"><span class="lbl">${rem ? "Date" : "Starts"}</span><input class="bare evdt" type="${type}" id="ev-start" data-change="ev-start" value="${dt(d.start)}" ${dis}></label>
+        ${rem ? "" : `<label class="frow"><span class="lbl">Ends</span><input class="bare evdt" type="${type}" id="ev-end" data-change="ev-end" value="${dt(d.end)}" min="${dt(d.start)}" ${dis}></label>
         <label class="frow"><span class="lbl">Calendar</span>${readOnly ? `<span class="val">${esc(d.calendar)}</span>`
-          : `<span class="h g8"><span class="dot" style="background:${esc(curCal?.color || "#767E8A")}"></span><select class="bare" id="ev-cal" data-change="ev-cal">${calOpts.map((c) => `<option ${c.title === d.calendar ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></span>`}</label>
+          : `<span class="h g8"><span class="dot" style="background:${esc(curCal?.color || "#767E8A")}"></span><select class="bare" id="ev-cal" data-change="ev-cal">${calOpts.map((c) => `<option ${c.title === d.calendar ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select></span>`}</label>`}
       </div>${(() => { // a gentle heads-up, never a block (owner 12-12, same as the app)
-        if (d.allDay || readOnly || !(d.end > d.start)) return "";
+        if (rem || d.allDay || readOnly || !(d.end > d.start)) return "";
         const tm = (x) => x.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
         const clash = F.events().filter((e) => !e.allDay && e.start < d.end && e.end > d.start && !(event && e.itemID === event.itemID && +e.start === +event.start)).sort((a, b) => a.start - b.start);
         return clash.length ? `<p class="ffoot ink2">Overlaps: ${esc(clash.slice(0, 2).map((e) => `${e.title} ${tm(e.start)}\u2013${tm(e.end)}`).join(", "))}${clash.length > 2 ? ` and ${clash.length - 2} more` : ""}</p>` : "";
-      })()}${d.recurring && !readOnly ? '<p class="ffoot">This is a repeating event. When you save, you choose this event only or all future ones.</p>' : ""}</div>
+      })()}${d.recurring && !readOnly ? '<p class="ffoot">This is a repeating event. When you save, you choose this event only or all future ones. A new repeat always applies from this event on.</p>' : ""}</div>
+      ${rem ? "" : detailsBody(d, dis)}
       <div class="fsec"><p class="fhead">Notes</p><div class="fgroup">
         <div class="frow"><textarea class="bare" id="ev-notes" data-input="ev-field" data-k="notes" placeholder="Notes" aria-label="Notes" rows="3" ${dis}>${esc(d.notes)}</textarea></div>
+        ${rem ? "" : `<div class="frow"><input class="bare" id="ev-url" type="url" data-input="ev-field" data-k="url" placeholder="URL" aria-label="URL" value="${esc(d.url)}" autocomplete="off" autocapitalize="off" spellcheck="false" ${dis}></div>`}
       </div></div>
+      ${event && (d.invitees.length || d.organizer) ? `<div class="fsec"><p class="fhead">Invitees</p><div class="fgroup">
+        ${d.organizer ? `<div class="frow"><span class="lbl">Organizer</span><span class="val">${esc(d.organizer)}</span></div>` : ""}
+        ${d.invitees.map((x) => `<div class="frow"><span class="t15">${esc(x)}</span></div>`).join("")}</div>
+        <p class="ffoot">Invitees can be changed only in Apple's Calendar app.</p></div>` : ""}
       ${event && d.links.length ? `<div class="fsec"><p class="fhead">Links</p><div class="fgroup">${d.links.map((u) => { let host = u; try { host = new URL(u).host.replace("www.", ""); } catch {} return `<div class="frow"><a class="evlink" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${F.icon("arrow.right", 'class="wi"')}${esc(host)}</a></div>`; }).join("")}</div>
-        <p class="ffoot">Files attached to an event (like PDFs) open only in Apple's Calendar app.</p></div>` : ""}
+        <p class="ffoot">Invitees, travel time and attachments can be changed only in Apple's Calendar app.</p></div>` : ""}
       ${event && !readOnly ? `<div class="fsec"><div class="fgroup evdel"><div class="frow"><button type="button" class="rowlink destructive" data-act="ev-delete">${F.icon("trash", 'class="wi"')}Delete event</button></div></div></div>` : ""}
     </div>`;
   }
 
+  /** Video call: a FaceTime, Zoom, Meet… link in the URL is the call (nothing public creates a FaceTime link). */
+  function videoRow(d, readOnly) {
+    const svc = videoService(d.url);
+    if (svc) return `<div class="frow"><span class="lbl">Video call</span><span class="h g8"><a class="evlink" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Join ${esc(svc)}</a>
+      ${readOnly ? "" : `<button type="button" class="btn" data-act="ev-video-remove" aria-label="Remove the ${esc(svc)} link">Remove</button>`}</span></div>`;
+    if (readOnly) return "";
+    return `<div class="frow"><span class="lbl">Video call</span><button type="button" class="btn" data-act="ev-video-paste">Paste a link</button></div>`;
+  }
+  function detailsBody(d, dis) {
+    const tag = d.repCustom ? "custom" : repTag(d.rep), choices = alertChoices(d.allDay);
+    const alertSel = (i) => { const cur = d.alerts[i]; const known = cur === undefined || choices.some(([o]) => Math.abs(o - cur) < 1);
+      return `<label class="frow"><span class="lbl">${i ? "Second alert" : "Alert"}</span><select class="bare" data-change="ev-alert" data-i="${i}" aria-label="${i ? "Second alert" : "Alert"}" ${dis}>
+        <option value="none" ${cur === undefined ? "selected" : ""}>None</option>
+        ${known ? "" : `<option value="${cur}" selected>${esc(alertLabel(cur, d.allDay))}</option>`}
+        ${choices.map(([o, l]) => `<option value="${o}" ${cur !== undefined && Math.abs(o - cur) < 1 ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`; };
+    const custom = tag === "custom" && !d.rep.complex;
+    const unit = { daily: "day", weekly: "week", monthly: "month", yearly: "year" };
+    const endISO = d.rep.endDate ? D.key(new Date(d.rep.endDate * 1000)) : D.key(new Date(d.start.getTime() + 30 * 86400000));
+    return `<div class="fsec"><div class="fgroup">
+      <label class="frow"><span class="lbl">Repeat</span><select class="bare" data-change="ev-repeat" aria-label="Repeat" ${dis}>
+        ${REPEATS.map(([k, l]) => `<option value="${k}" ${k === tag ? "selected" : ""}>${esc(k === "custom" && d.rep.complex ? "Custom (kept as set in Calendar)" : l)}</option>`).join("")}</select></label>
+      ${custom ? `<label class="frow"><span class="lbl">Every</span><span class="h g8"><input class="bare" type="number" min="1" max="999" inputmode="numeric" data-change="ev-rep-n" value="${d.rep.interval}" aria-label="Repeat every" style="width:4em" ${dis}>
+          <select class="bare" data-change="ev-rep-unit" aria-label="Repeat unit" ${dis}>${Object.entries(unit).map(([f, u]) => `<option value="${f}" ${f === d.rep.freq ? "selected" : ""}>${u}${d.rep.interval === 1 ? "" : "s"}</option>`).join("")}</select></span></label>
+        <label class="frow"><span class="lbl">End repeat</span><select class="bare" data-change="ev-rep-end" aria-label="End repeat" ${dis}>
+          ${[["never", "Never"], ["date", "On date"], ["count", "After"]].map(([k, l]) => `<option value="${k}" ${k === d.rep.endKind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        ${d.rep.endKind === "date" ? `<label class="frow"><span class="lbl">End date</span><input class="bare evdt" type="date" data-change="ev-rep-date" value="${endISO}" min="${D.key(d.start)}" ${dis}></label>` : ""}
+        ${d.rep.endKind === "count" ? `<label class="frow"><span class="lbl">Times</span><input class="bare" type="number" min="1" max="999" inputmode="numeric" data-change="ev-rep-count" value="${d.rep.count}" aria-label="Number of times" style="width:4em" ${dis}></label>` : ""}` : ""}
+      ${alertSel(0)}${d.alerts.length ? alertSel(1) : ""}
+    </div>${d.alertsComplex ? '<p class="ffoot">This event also has an alert set in Apple Calendar for a date or a place. Changing the alerts here replaces it.</p>' : ""}</div>`;
+  }
+  F.on("ev-kind", (el) => { if (!ev || ev.event) return; ev.d.kind = el.dataset.value; ev.api.update(); });
+  F.on("ev-video-remove", () => { if (!ev) return; ev.d.url = ""; ev.api.update(); });
+  F.on("ev-video-paste", async () => {
+    if (!ev) return;
+    let t = "";
+    try { t = (await navigator.clipboard.readText()).trim(); } catch { /* not allowed: ask instead */ }
+    if (!t) { const v = await F.alert({ title: "Video call link", message: "Paste a FaceTime, Zoom, Google Meet or Teams link.", input: { placeholder: "https://", value: "" },
+      buttons: [{ label: "Add link", value: "ok" }, { label: "Cancel", kind: "cancel" }] }); if (!v || !ev) return; t = String(v.text || "").trim(); }
+    if (!/^https?:\/\//i.test(t)) { F.toast("That isn't a link. Copy the meeting link, then try again."); return; }
+    ev.d.url = t; ev.api.update();
+  });
+  F.onChange("ev-repeat", (el) => {
+    if (!ev) return; const v = el.value, r = ev.d.rep;
+    if (v === "never") ev.d.rep = { ...NEVER };
+    else if (v === "custom") ev.d.rep = r.freq === "never" || r.complex ? { ...NEVER, freq: "weekly" } : { ...r, complex: false };
+    else ev.d.rep = { ...NEVER, freq: v === "weekly2" ? "weekly" : v, interval: v === "weekly2" ? 2 : 1 };
+    ev.d.repCustom = v === "custom";      // the interval / end rows stay open while he sets them
+    ev.api.update();
+  });
+  F.onChange("ev-rep-n", (el) => { if (!ev) return; ev.d.rep = { ...ev.d.rep, interval: Math.max(1, Math.min(999, parseInt(el.value, 10) || 1)) }; ev.api.update(); });
+  F.onChange("ev-rep-unit", (el) => { if (!ev) return; ev.d.rep = { ...ev.d.rep, freq: el.value }; ev.api.update(); });
+  F.onChange("ev-rep-end", (el) => { if (!ev) return; const k = el.value;
+    ev.d.rep = { ...ev.d.rep, endKind: k, endDate: k === "date" ? (ev.d.rep.endDate || Math.round((ev.d.start.getTime() + 30 * 86400000) / 1000)) : null }; ev.api.update(); });
+  F.onChange("ev-rep-date", (el) => { if (!ev || !el.value) return; ev.d.rep = { ...ev.d.rep, endDate: Math.round(new Date(el.value + "T23:59").getTime() / 1000) }; ev.api.update(); });
+  F.onChange("ev-rep-count", (el) => { if (!ev) return; ev.d.rep = { ...ev.d.rep, count: Math.max(1, Math.min(999, parseInt(el.value, 10) || 1)) }; ev.api.update(); });
+  F.onChange("ev-alert", (el) => {
+    if (!ev) return; const i = +el.dataset.i, a = [...ev.d.alerts];
+    if (el.value === "none") a.splice(i, 1); else a[i] = +el.value;
+    ev.d.alerts = [...new Set(a.filter((x) => x !== undefined))]; ev.d.alertsComplex = false; ev.api.update();
+  });
   F.onInput("ev-field", (el) => {
     if (!ev) return;
     ev.d[el.dataset.k] = el.value;
@@ -232,7 +335,12 @@
       if (b) b.disabled = !el.value.trim();
     }
   });
-  F.onChange("ev-allday", (el) => { if (!ev) return; ev.d.allDay = el.checked; ev.api.update(); });
+  F.onChange("ev-allday", (el) => {
+    if (!ev) return; const was = ev.d.allDay; ev.d.allDay = el.checked;
+    // timed and all-day alerts mean different things: switching keeps "an alert", at the other kind's default
+    if (was !== ev.d.allDay && ev.d.alerts.length) ev.d.alerts = ev.d.allDay ? [-54000] : [-900];
+    ev.api.update();
+  });
   F.onChange("ev-start", (el) => {
     if (!ev) return;
     const v = parseDT(el.value, ev.d.allDay); if (!v || isNaN(v)) return;
@@ -268,16 +376,27 @@
     const sec = (x) => Math.round(x.getTime() / 1000);
     const when = d.allDay ? start.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
       : start.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    const toastText = (s.event ? "Saved " : "Added ") + `“${d.title}”, ${when}`;
+    const rem = !s.event && d.kind === "reminder";
+    const toastText = (s.event ? "Saved " : rem ? "Added reminder " : "Added ") + `“${d.title}”, ${when}`;
+    const url = (d.url || "").trim();
     s.busy = true; s.api.update();
     try {
       if (s.event) {
         // base = the event as this sheet showed it: the iPhone refuses the change if another device changed it since (QA 12-20)
-        await F.cmd("update_event", { itemID: s.event.itemID, occurrenceStart: sec(s.event.start), allFuture: !!allFuture, title: d.title, start: sec(start), end: sec(end),
+        // repeat/alerts/url go only when he changed them (an older iPhone build, or a rule this form can't show, is left alone)
+        const b = d.base || {}, extra = {};
+        if (url !== (b.url || "")) extra.url = url;
+        if (!sameAlerts(d.alerts, b.alerts) || (d.alertsComplex === false && s.event.alertsComplex)) extra.alerts = d.alerts;
+        if (!sameRep(d.rep, b.rep || (s.event.repeats ? { ...NEVER, freq: "daily", complex: true } : NEVER))) extra.repeat = d.rep;
+        if (b.known) Object.assign(extra, { baseUrl: b.url || "", baseAlerts: b.alerts || [], ...(b.rep ? { baseRepeat: b.rep } : {}) });
+        await F.cmd("update_event", { itemID: s.event.itemID, occurrenceStart: sec(s.event.start), allFuture: !!allFuture || "repeat" in extra, title: d.title, start: sec(start), end: sec(end),
           allDay: d.allDay, location: d.location, notes: d.notes, calendar: d.calendar,
-          baseTitle: s.event.title, baseStart: sec(s.event.start), baseEnd: sec(s.event.end) }, toastText.replace(/^Saved /, "Saving ") + (s.event ? ". Waiting for your iPhone…" : ""));
+          baseTitle: s.event.title, baseStart: sec(s.event.start), baseEnd: sec(s.event.end), ...extra }, toastText.replace(/^Saved /, "Saving ") + (s.event ? ". Waiting for your iPhone…" : ""));
       } else {
-        await F.cmd("add_event", { title: d.title, start: sec(start), end: sec(end), allDay: d.allDay, location: d.location, notes: d.notes || undefined, calendar: d.calendar || undefined }, toastText);
+        await F.cmd("add_event", rem
+          ? { kindOf: "reminder", title: d.title, start: sec(start), end: sec(start), allDay: d.allDay, notes: d.notes || undefined }
+          : { title: d.title, start: sec(start), end: sec(end), allDay: d.allDay, location: d.location, notes: d.notes || undefined, calendar: d.calendar || undefined,
+              url: url || undefined, alerts: d.alerts, repeat: d.rep.freq === "never" ? undefined : d.rep }, toastText);
       }
       s.opts.onSaved?.();
       s.api.close();
